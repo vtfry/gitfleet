@@ -1,0 +1,38 @@
+# https://editorconfig.org
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 4
+
+[*.{py,pyi}]
+indent_style = space
+indent_size = 4
+max_line_length = 88
+
+[*.{sh,bash}]
+indent_style = space
+indent_size = 4
+end_of_line = lf
+
+[*.{yml,yaml}]
+indent_style = space
+indent_size = 2
+
+[*.{json,jsonc,code-workspace,toml,ini,cfg}]
+indent_size = 4
+
+[*.md]
+trim_trailing_whitespace = false
+max_line_length = off
+
+[{Makefile,*.mk}]
+indent_style = tab
+indent_size = 4
+
+[*.{bat,cmd,ps1}]
+end_of_line = crlf

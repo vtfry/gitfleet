@@ -1,0 +1,18 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Private notes, ADRs, and local configs
+.private/
+config.local.toml
+
+# Local machine-specific overrides and scratch buffers
+.local/
+local.mk
