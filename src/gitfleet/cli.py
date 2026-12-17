@@ -1,0 +1,252 @@
+"""CLI entrypoint and subcommand routing for gitfleet."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+from gitfleet import __version__
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Construct top-level CLI argument parser."""
+    parser = argparse.ArgumentParser(
+        prog="gitfleet",
+        description="Extensible multi-host Git repository harvester and state registry.",
+    )
+    parser.add_argument(
+        "-V",
+        "--version",
+        action="version",
+        version=f"%(prog)s {__version__}",
+    )
+    parser.add_argument(
+        "-c",
+        "--config",
+        type=Path,
+        default=Path("config.toml"),
+        help="Path to TOML configuration file (default: config.toml)",
+    )
+    parser.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="Enable verbose diagnostic output",
+    )
+
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    # --- sync ---
+    sync_p = subparsers.add_parser(
+        "sync",
+        help="Fetch remote metadata, update registry, and clone/update repositories",
+    )
+    sync_p.add_argument(
+        "--host",
+        help="Restrict operation to a single configured host (e.g. github.com)",
+    )
+    sync_p.add_argument(
+        "--workers",
+        type=int,
+        default=4,
+        help="Concurrent git worker threads (default: 4)",
+    )
+    sync_p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Update registry metadata without executing git clone/fetch/pull",
+    )
+    sync_p.add_argument(
+        "--metadata-only",
+        action="store_true",
+        help="Refresh per-host JSON registries without cloning repositories",
+    )
+    sync_p.add_argument(
+        "--include-archived",
+        action="store_true",
+        help="Override config to include archived repositories",
+    )
+    sync_p.add_argument(
+        "--include-forks",
+        action="store_true",
+        help="Override config to include forked repositories",
+    )
+
+    # --- list ---
+    list_p = subparsers.add_parser(
+        "list",
+        help="Query repositories stored in local per-host registries",
+    )
+    list_p.add_argument(
+        "--host",
+        help="Filter by host (e.g. github.com)",
+    )
+    list_p.add_argument(
+        "--visibility",
+        choices=("all", "public", "private"),
+        default="all",
+        help="Filter by visibility (default: all)",
+    )
+    list_p.add_argument(
+        "--archived",
+        choices=("all", "yes", "no"),
+        default="all",
+        help="Filter by archived flag (default: all)",
+    )
+    list_p.add_argument(
+        "--policy",
+        choices=("all", "sync", "ignore", "mirror"),
+        default="all",
+        help="Filter by local sync policy (default: all)",
+    )
+    list_p.add_argument(
+        "--format",
+        dest="output_format",
+        choices=("table", "json"),
+        default="table",
+        help="Output format (default: table)",
+    )
+
+    # --- policy ---
+    policy_p = subparsers.add_parser(
+        "policy",
+        help="Update sync_policy (sync | ignore | mirror) for a repository in registry",
+    )
+    policy_p.add_argument(
+        "target",
+        help="Repository full_name (e.g. owner/repo) or remote_id",
+    )
+    policy_p.add_argument(
+        "value",
+        choices=("sync", "ignore", "mirror"),
+        help="New synchronization policy",
+    )
+    policy_p.add_argument(
+        "--host",
+        help="Target host registry (required if full_name is ambiguous across hosts)",
+    )
+
+    # --- status ---
+    status_p = subparsers.add_parser(
+        "status",
+        help="Show summary statistics across per-host registries",
+    )
+    status_p.add_argument(
+        "--host",
+        help="Show statistics for a specific host only",
+    )
+
+    return parser
+
+
+def cmd_sync(args: argparse.Namespace) -> int:
+    """Handle ``gitfleet sync`` subcommand."""
+    from gitfleet.config import load_config
+    from gitfleet.providers import create_provider
+    from gitfleet.registry import HostRegistry
+    from gitfleet.sync import sync_host_repos
+
+    cfg = load_config(args.config)
+    hosts = [h for h in cfg.hosts if not args.host or h.host == args.host]
+    if not hosts:
+        print(f"Error: no matching host configuration found for {args.host!r}", file=sys.stderr)
+        return 2
+
+    exit_code = 0
+    for host_cfg in hosts:
+        provider = create_provider(host_cfg)
+        registry = HostRegistry.load(cfg.registry_dir / f"{host_cfg.host}.json", host_cfg)
+        remote_repos = provider.fetch_repos()
+        registry.merge_remote(remote_repos)
+
+        if not args.metadata_only:
+            has_errors = sync_host_repos(
+                registry=registry,
+                root_dir=cfg.target_root,
+                host_cfg=host_cfg,
+                workers=args.workers,
+                dry_run=args.dry_run,
+                include_archived=args.include_archived or host_cfg.include_archived,
+                include_forks=args.include_forks or host_cfg.include_forks,
+                verbose=args.verbose,
+            )
+            if has_errors:
+                exit_code = 1
+
+        if not args.dry_run:
+            registry.save()
+
+    return exit_code
+
+
+def cmd_list(args: argparse.Namespace) -> int:
+    """Handle 'gitfleet list' subcommand."""
+    from gitfleet.config import load_config
+    from gitfleet.registry import load_all_registries, render_repo_list
+
+    cfg = load_config(args.config)
+    registries = load_all_registries(cfg.registry_dir, host_filter=args.host)
+    render_repo_list(
+        registries=registries,
+        visibility=args.visibility,
+        archived=args.archived,
+        policy=args.policy,
+        output_format=args.output_format,
+    )
+    return 0
+
+
+def cmd_policy(args: argparse.Namespace) -> int:
+    """Handle 'gitfleet policy' subcommand."""
+    from gitfleet.config import load_config
+    from gitfleet.registry import set_repo_policy
+
+    cfg = load_config(args.config)
+    updated = set_repo_policy(
+        registry_dir=cfg.registry_dir,
+        target=args.target,
+        policy=args.value,
+        host_filter=args.host,
+    )
+    if not updated:
+        print(f"Error: repository {args.target!r} not found in registries.", file=sys.stderr)
+        return 1
+    print(f"[OK] {args.target} -> sync_policy={args.value}")
+    return 0
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    """Handle 'gitfleet status' subcommand."""
+    from gitfleet.config import load_config
+    from gitfleet.registry import load_all_registries, render_status_summary
+
+    cfg = load_config(args.config)
+    registries = load_all_registries(cfg.registry_dir, host_filter=args.host)
+    render_status_summary(registries)
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI entrypoint registered in pyproject.toml."""
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    handlers = {
+        "sync": cmd_sync,
+        "list": cmd_list,
+        "policy": cmd_policy,
+        "status": cmd_status,
+    }
+    try:
+        return handlers[args.command](args)
+    except KeyboardInterrupt:
+        print("\nInterrupted.", file=sys.stderr)
+        return 130
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
