@@ -1,0 +1,45 @@
+# gitfleet configuration example
+# Copy to .local/config.toml or config.local.toml and adjust paths and hosts.
+
+# Root directory where repositories will be cloned under:
+# <target_root>/<host>/<owner>/<repo>
+# Optional: defaults to "~/repos" (Linux/macOS) or "d:/repos" (Windows).
+#target_root = "~/repos"
+
+# Directory storing per-host JSON state registries:
+# <registry_dir>/<host>.json
+# Optional: defaults to "~/repos/_meta/registry" (Linux/macOS) or
+# "d:/repos/_meta/registry" (Windows).
+#registry_dir = "~/repos/_meta/registry"
+
+[[hosts]]
+host = "github.com"
+provider = "github"
+transport = "ssh"
+token_env = "GITHUB_TOKEN"
+api_url = "https://api.github.com"
+include_archived = false
+include_forks = false
+# Optional: restrict harvesting to a specific user or organization instead
+# of the authenticated user
+#owner = "octocat"
+
+# Example: self-hosted GitLab or GitLab.com
+#[[hosts]]
+#host = "gitlab.com"
+#provider = "gitlab"
+#transport = "https"
+#token_env = "GITLAB_TOKEN"
+#api_url = "https://gitlab.com/api/v4"
+#include_archived = false
+#include_forks = false
+
+# Example: self-hosted Forgejo / Gitea instance
+#[[hosts]]
+#host = "codeberg.org"
+#provider = "forgejo"
+#transport = "ssh"
+#token_env = "FORGEJO_TOKEN"
+#api_url = "https://codeberg.org/api/v1"
+#include_archived = false
+#include_forks = false
