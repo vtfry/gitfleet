@@ -1,0 +1,40 @@
+"""Git hosting provider interfaces, implementations, and factory."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Final
+
+from gitfleet.models import HostConfig
+from gitfleet.providers.base import GitProvider, ProviderError
+from gitfleet.providers.github import GitHubProvider
+
+__all__ = (
+    "SUPPORTED_PROVIDERS",
+    "GitHubProvider",
+    "GitProvider",
+    "ProviderError",
+    "ProviderFactory",
+    "create_provider",
+)
+
+ProviderFactory = Callable[[HostConfig], GitProvider]
+
+_PROVIDER_REGISTRY: dict[str, ProviderFactory] = {
+    "github": GitHubProvider,
+}
+
+SUPPORTED_PROVIDERS: Final[frozenset[str]] = frozenset(_PROVIDER_REGISTRY)
+
+
+def create_provider(host_cfg: HostConfig) -> GitProvider:
+    """Instantiate a GitProvider implementation matching host_cfg.provider."""
+    provider_key = host_cfg.provider.strip().lower()
+    factory = _PROVIDER_REGISTRY.get(provider_key)
+    if factory is None:
+        supported = ", ".join(sorted(_PROVIDER_REGISTRY))
+        raise ProviderError(
+            f"Unsupported provider '{host_cfg.provider}' for host '{host_cfg.host}'. "
+            f"Supported providers: {supported}"
+        )
+    return factory(host_cfg)
