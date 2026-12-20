@@ -1,0 +1,364 @@
+"""Atomic per-host JSON state registry and CLI rendering helpers."""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+from contextlib import suppress
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Final
+
+from gitfleet.models import (
+    VALID_POLICIES,
+    HostConfig,
+    RepoMeta,
+    RepoRecord,
+    SyncPolicy,
+)
+
+__all__ = (
+    "SCHEMA_VERSION",
+    "HostRegistry",
+    "RegistryError",
+    "load_all_registries",
+    "render_repo_list",
+    "render_status_summary",
+    "set_repo_policy",
+)
+
+SCHEMA_VERSION: Final[int] = 1
+
+
+class RegistryError(RuntimeError):
+    """Raised when a registry file cannot be parsed or atomically written."""
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def _build_local_path(host: str, full_name: str) -> str:
+    cleaned = full_name.strip("/")
+    return f"{host}/{cleaned}"
+
+
+class HostRegistry:
+    """Atomic per-host JSON state registry keyed by immutable remote_id."""
+
+    def __init__(
+        self,
+        path: Path,
+        host: str,
+        provider: str,
+        updated_at: str | None = None,
+        records: dict[str, RepoRecord] | None = None,
+    ) -> None:
+        self.path = path
+        self.host = host
+        self.provider = provider
+        self.updated_at = updated_at
+        self.records: dict[str, RepoRecord] = records if records is not None else {}
+
+    @classmethod
+    def load(cls, path: Path, host_cfg: HostConfig) -> HostRegistry:
+        """Load a host registry from disk or initialize an empty one if missing."""
+        if not path.exists():
+            return cls(path=path, host=host_cfg.host, provider=host_cfg.provider)
+
+        try:
+            raw_text = path.read_text(encoding="utf-8")
+            payload = json.loads(raw_text)
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise RegistryError(f"Failed to load registry {path}: {exc}") from exc
+
+        if not isinstance(payload, dict):
+            raise RegistryError(f"Invalid registry root object in {path}")
+
+        schema_version = payload.get("schema_version", SCHEMA_VERSION)
+        if schema_version != SCHEMA_VERSION:
+            raise RegistryError(
+                f"Unsupported schema_version {schema_version} in {path} (expected {SCHEMA_VERSION})"
+            )
+
+        host = str(payload.get("host") or host_cfg.host)
+        provider = str(payload.get("provider") or host_cfg.provider)
+        raw_updated = payload.get("updated_at")
+        updated_at = str(raw_updated) if isinstance(raw_updated, str) and raw_updated else None
+
+        raw_repos = payload.get("repositories", {})
+        if not isinstance(raw_repos, dict):
+            raise RegistryError(f"Invalid 'repositories' mapping in {path}")
+
+        records: dict[str, RepoRecord] = {}
+        for key, entry in raw_repos.items():
+            if not isinstance(entry, dict):
+                raise RegistryError(f"Invalid repository record '{key}' in {path}")
+            try:
+                rec = RepoRecord.from_dict(entry)
+            except KeyError as exc:
+                raise RegistryError(f"Missing field {exc} in record '{key}' of {path}") from exc
+            records[rec.remote_id] = rec
+
+        return cls(
+            path=path,
+            host=host,
+            provider=provider,
+            updated_at=updated_at,
+            records=records,
+        )
+
+    def merge_remote(self, remote_repos: list[RepoMeta]) -> None:
+        """Merge fetched remote metadata into local state and mark missing upstream repos."""
+        seen_ids: set[str] = set()
+        for meta in remote_repos:
+            seen_ids.add(meta.remote_id)
+            existing = self.records.get(meta.remote_id)
+            if existing is None:
+                local_path = _build_local_path(self.host, meta.full_name)
+                self.records[meta.remote_id] = RepoRecord.from_meta(meta, local_path=local_path)
+            else:
+                existing.update_from_meta(meta)
+                existing.removed_upstream = False
+
+        for remote_id, record in self.records.items():
+            if remote_id not in seen_ids:
+                record.removed_upstream = True
+
+    def save(self) -> None:
+        """Atomically serialize and persist the registry to disk as UTF-8 JSON."""
+        self.updated_at = _utc_now_iso()
+        sorted_records = sorted(
+            self.records.values(),
+            key=lambda r: (r.full_name.lower(), r.remote_id),
+        )
+        payload: dict[str, Any] = {
+            "schema_version": SCHEMA_VERSION,
+            "host": self.host,
+            "provider": self.provider,
+            "updated_at": self.updated_at,
+            "repositories": {rec.remote_id: rec.to_dict() for rec in sorted_records},
+        }
+        serialized = json.dumps(payload, indent=2, ensure_ascii=True) + "\n"
+
+        parent = self.path.parent
+        parent.mkdir(parents=True, exist_ok=True)
+
+        tmp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                newline="\n",
+                dir=parent,
+                prefix=f".{self.path.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as tmp_file:
+                tmp_path = Path(tmp_file.name)
+                tmp_file.write(serialized)
+                tmp_file.flush()
+                os.fsync(tmp_file.fileno())
+
+            os.replace(tmp_path, self.path)
+        except OSError as exc:
+            if tmp_path is not None and tmp_path.exists():
+                with suppress(OSError):
+                    tmp_path.unlink()
+            raise RegistryError(f"Failed to atomically save registry {self.path}: {exc}") from exc
+
+
+def load_all_registries(registry_dir: Path, host_filter: str | None) -> list[HostRegistry]:
+    """Load all JSON registry files from registry_dir, optionally filtered by host."""
+    if not registry_dir.is_dir():
+        return []
+
+    registries: list[HostRegistry] = []
+    for file_path in sorted(registry_dir.glob("*.json")):
+        if host_filter and file_path.stem != host_filter:
+            continue
+        stub_cfg = HostConfig(host=file_path.stem)
+        reg = HostRegistry.load(file_path, stub_cfg)
+        if host_filter and reg.host != host_filter and file_path.stem != host_filter:
+            continue
+        registries.append(reg)
+
+    return registries
+
+
+def _matches_filters(
+    rec: RepoRecord,
+    visibility: str,
+    archived: str,
+    policy: str,
+) -> bool:
+    if visibility == "public" and rec.private:
+        return False
+    if visibility == "private" and not rec.private:
+        return False
+
+    if archived == "only" and not rec.archived:
+        return False
+    if archived == "exclude" and rec.archived:
+        return False
+
+    if policy != "all" and rec.sync_policy != policy:  # noqa: SIM103
+        return False
+
+    return True
+
+
+def _format_table(rows: list[list[str]], headers: list[str]) -> str:
+    widths = [len(h) for h in headers]
+    for row in rows:
+        for idx, cell in enumerate(row):
+            if len(cell) > widths[idx]:
+                widths[idx] = len(cell)
+
+    def fmt_row(values: list[str]) -> str:
+        return "  ".join(val.ljust(widths[idx]) for idx, val in enumerate(values)).rstrip()
+
+    lines = [fmt_row(headers), fmt_row(["-" * w for w in widths])]
+    lines.extend(fmt_row(row) for row in rows)
+    return "\n".join(lines)
+
+
+def render_repo_list(
+    registries: list[HostRegistry],
+    visibility: str,
+    archived: str,
+    policy: str,
+    output_format: str,
+) -> None:
+    """Filter and print repository records across registries as a table or JSON."""
+    matched: list[tuple[str, RepoRecord]] = []
+    for reg in registries:
+        for rec in reg.records.values():
+            if _matches_filters(rec, visibility=visibility, archived=archived, policy=policy):
+                matched.append((reg.host, rec))
+
+    matched.sort(key=lambda item: (item[0].lower(), item[1].full_name.lower()))
+
+    if output_format == "json":
+        out_items: list[dict[str, Any]] = []
+        for host, rec in matched:
+            entry = rec.to_dict()
+            entry["host"] = host
+            out_items.append(entry)
+        print(json.dumps(out_items, indent=2, ensure_ascii=True))
+        return
+
+    if not matched:
+        print("No repositories matched the given filters.")
+        return
+
+    headers = ["HOST", "REPOSITORY", "VISIBILITY", "ARCHIVED", "POLICY", "STATUS", "UPSTREAM"]
+    rows: list[list[str]] = []
+    for host, rec in matched:
+        vis = "private" if rec.private else "public"
+        arch = "yes" if rec.archived else "no"
+        upstream = "removed" if rec.removed_upstream else "active"
+        rows.append(
+            [
+                host,
+                rec.full_name,
+                vis,
+                arch,
+                rec.sync_policy,
+                rec.last_sync_status,
+                upstream,
+            ]
+        )
+
+    print(_format_table(rows, headers))
+
+
+def set_repo_policy(
+    registry_dir: Path,
+    target: str,
+    policy: str,
+    host_filter: str | None,
+) -> bool:
+    """Update sync_policy for a repository matched by remote_id, full_name, or local_path."""
+    if policy not in VALID_POLICIES:
+        allowed = ", ".join(sorted(VALID_POLICIES))
+        raise RegistryError(f"Invalid policy '{policy}'. Allowed: {allowed}")
+
+    typed_policy: SyncPolicy = policy  # type: ignore[assignment]
+    registries = load_all_registries(registry_dir, host_filter=host_filter)
+
+    matches: list[tuple[HostRegistry, RepoRecord]] = []
+    for reg in registries:
+        for rec in reg.records.values():
+            if target in {rec.remote_id, rec.full_name, rec.local_path}:
+                matches.append((reg, rec))
+
+    if not matches:
+        return False
+
+    if len(matches) > 1:
+        candidates = ", ".join(f"{reg.host}:{rec.full_name}" for reg, rec in matches)
+        raise RegistryError(
+            f"Ambiguous repository target '{target}' matched multiple entries: {candidates}. "
+            "Specify --host or use full_name / remote_id."
+        )
+
+    target_reg, target_rec = matches[0]
+    target_rec.sync_policy = typed_policy
+    target_reg.save()
+    return True
+
+
+def render_status_summary(registries: list[HostRegistry]) -> None:
+    """Render an aggregated per-host status summary table."""
+    if not registries:
+        print("No registry files found.")
+        return
+
+    headers = [
+        "HOST",
+        "TOTAL",
+        "SYNC",
+        "MIRROR",
+        "IGNORE",
+        "ARCHIVED",
+        "REMOVED",
+        "ERRORS",
+        "UPDATED_AT",
+    ]
+    rows: list[list[str]] = []
+    totals = [0, 0, 0, 0, 0, 0, 0]
+
+    for reg in sorted(registries, key=lambda r: r.host.lower()):
+        recs = list(reg.records.values())
+        total = len(recs)
+        sync_cnt = sum(1 for r in recs if r.sync_policy == "sync")
+        mirror_cnt = sum(1 for r in recs if r.sync_policy == "mirror")
+        ignore_cnt = sum(1 for r in recs if r.sync_policy == "ignore")
+        arch_cnt = sum(1 for r in recs if r.archived)
+        rem_cnt = sum(1 for r in recs if r.removed_upstream)
+        err_cnt = sum(1 for r in recs if r.last_sync_status == "error")
+
+        counts = [total, sync_cnt, mirror_cnt, ignore_cnt, arch_cnt, rem_cnt, err_cnt]
+        for idx, val in enumerate(counts):
+            totals[idx] += val
+
+        rows.append(
+            [
+                reg.host,
+                *(str(c) for c in counts),
+                reg.updated_at or "-",
+            ]
+        )
+
+    if len(rows) > 1:
+        rows.append(
+            [
+                "TOTAL",
+                *(str(c) for c in totals),
+                "-",
+            ]
+        )
+
+    print(_format_table(rows, headers))

@@ -49,3 +49,7 @@ clean: ## Remove Python and ruff cache artifacts
 .PHONY: run
 run: ## Smoke-test CLI entrypoint (--help)
 	$(UV) run gitfleet --help
+
+.PHONY: status
+status: ## Display summary across local gitfleet registries
+	$(UV) run gitfleet status
