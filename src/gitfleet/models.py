@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Final, Literal
 
 __all__ = (
+    "DEFAULT_GIT_TIMEOUT",
     "VALID_POLICIES",
     "VALID_STATUSES",
     "VALID_TRANSPORTS",
@@ -30,6 +31,8 @@ SyncStatus = Literal[
     "ignored",
     "error",
 ]
+
+DEFAULT_GIT_TIMEOUT: Final[float] = 900.0
 
 VALID_TRANSPORTS: Final[frozenset[str]] = frozenset({"ssh", "https"})
 VALID_POLICIES: Final[frozenset[str]] = frozenset({"sync", "ignore", "mirror"})
@@ -63,6 +66,7 @@ class AppConfig:
     target_root: Path
     registry_dir: Path
     hosts: list[HostConfig] = field(default_factory=list)
+    git_timeout: float = DEFAULT_GIT_TIMEOUT
 
 
 @dataclass(frozen=True, slots=True)

@@ -12,6 +12,13 @@
 # "d:/repos/_meta/registry" (Windows).
 #registry_dir = "~/repos/_meta/registry"
 
+# Maximum wall-clock seconds allowed for a single git subprocess command
+# (clone, fetch, pull, remote update). Set to 0 to disable hard timeout.
+# Optional: defaults to 900 (15 minutes).
+#git_timeout = 900
+
+[[hosts]]
+
 [[hosts]]
 host = "github.com"
 provider = "github"

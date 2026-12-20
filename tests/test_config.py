@@ -46,6 +46,7 @@ class ConfigLoaderTests(unittest.TestCase):
         cfg = load_config(cfg_path)
         self.assertEqual(cfg.target_root, (self.tmp_dir / "repos").resolve())
         self.assertEqual(cfg.registry_dir, (self.tmp_dir / "state" / "registry").resolve())
+        self.assertEqual(cfg.git_timeout, 900.0)
         self.assertEqual(len(cfg.hosts), 2)
 
         gh = cfg.hosts[0]
@@ -107,6 +108,34 @@ class ConfigLoaderTests(unittest.TestCase):
         )
         with self.assertRaises(ConfigError):
             load_config(cfg_path)
+
+    def test_git_timeout_parsing_and_validation(self) -> None:
+        cfg_custom = self._write_toml(
+            """
+            git_timeout = 0
+
+            [[hosts]]
+            host = "github.com"
+            """
+        )
+        loaded = load_config(cfg_custom)
+        self.assertEqual(loaded.git_timeout, 0.0)
+
+        for invalid_line in (
+            "git_timeout = -5",
+            "git_timeout = true",
+            'git_timeout = "600"',
+        ):
+            bad_cfg = self._write_toml(
+                f"""
+                {invalid_line}
+
+                [[hosts]]
+                host = "github.com"
+                """
+            )
+            with self.assertRaises(ConfigError):
+                load_config(bad_cfg)
 
 
 if __name__ == "__main__":

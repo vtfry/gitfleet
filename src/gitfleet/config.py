@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+import math
 import os
 import sys
 import tomllib
 from pathlib import Path
 from typing import Any, Final
 
-from gitfleet.models import VALID_TRANSPORTS, AppConfig, HostConfig, TransportType
+from gitfleet.models import (
+    DEFAULT_GIT_TIMEOUT,
+    VALID_TRANSPORTS,
+    AppConfig,
+    HostConfig,
+    TransportType,
+)
 
 __all__ = (
     "DEFAULT_API_URLS",
@@ -67,6 +74,15 @@ def _parse_str(value: Any, field_name: str, context: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ConfigError(f"{context}: '{field_name}' must be a non-empty string")
     return value.strip()
+
+
+def _parse_non_negative_float(value: Any, field_name: str, context: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ConfigError(f"{context}: '{field_name}' must be a non-negative number")
+    result = float(value)
+    if not math.isfinite(result) or result < 0:
+        raise ConfigError(f"{context}: '{field_name}' must be a finite number >= 0")
+    return result
 
 
 def _parse_host(raw_host: Any, index: int) -> HostConfig:
@@ -154,6 +170,12 @@ def load_config(config_path: Path) -> AppConfig:
         registry_str = _parse_str(raw_registry, "registry_dir", "root")
     registry_dir = _resolve_path(registry_str, base_dir)
 
+    raw_timeout = data.get("git_timeout")
+    if raw_timeout is None:
+        git_timeout = DEFAULT_GIT_TIMEOUT
+    else:
+        git_timeout = _parse_non_negative_float(raw_timeout, "git_timeout", "root")
+
     raw_hosts = data.get("hosts", [])
     if not isinstance(raw_hosts, list):
         raise ConfigError("root: 'hosts' must be an array of tables ([[hosts]])")
@@ -171,4 +193,5 @@ def load_config(config_path: Path) -> AppConfig:
         target_root=target_root,
         registry_dir=registry_dir,
         hosts=hosts,
+        git_timeout=git_timeout,
     )
