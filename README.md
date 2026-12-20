@@ -133,6 +133,7 @@ make status      # Show local registry summary
 ```text
 gitfleet/
 |-- config.example.toml
+|-- LICENSE
 |-- Makefile
 |-- pyproject.toml
 |-- src/
@@ -153,3 +154,7 @@ gitfleet/
     |-- test_registry.py
     `-- test_sync.py
 ```
+
+## License
+
+MIT

@@ -3,6 +3,8 @@ name = "gitfleet"
 version = "0.1.0"
 description = "Extensible multi-host Git repository harvester and state registry"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [
     { name = "vtfry", email = "vtfgit@gmail.com" }
 ]
