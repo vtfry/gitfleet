@@ -10,12 +10,10 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 from pathlib import Path
 
-from gitfleet.models import HostConfig, RepoRecord, SyncStatus
+from gitfleet.models import DEFAULT_GIT_TIMEOUT, HostConfig, RepoRecord, SyncStatus
 from gitfleet.registry import HostRegistry
 
 __all__ = ("sync_host_repos",)
-
-_GIT_TIMEOUT = 300.0
 
 
 def _utc_now_iso() -> str:
@@ -28,13 +26,21 @@ def _select_clone_url(rec: RepoRecord, host_cfg: HostConfig) -> str:
     return rec.clone_url_ssh
 
 
+def _normalize_timeout(git_timeout: float) -> float | None:
+    if git_timeout <= 0:
+        return None
+    return git_timeout
+
+
 def _run_git(
     args: list[str],
     cwd: Path | None = None,
-    timeout: float = _GIT_TIMEOUT,
+    timeout: float | None = DEFAULT_GIT_TIMEOUT,
 ) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
     env.setdefault("GIT_TERMINAL_PROMPT", "0")
+    env.setdefault("GIT_HTTP_LOW_SPEED_LIMIT", "1000")
+    env.setdefault("GIT_HTTP_LOW_SPEED_TIME", "60")
     return subprocess.run(
         ["git", *args],
         cwd=cwd,
@@ -65,6 +71,7 @@ def _sync_single_repo(
     rec: RepoRecord,
     root_dir: Path,
     host_cfg: HostConfig,
+    timeout: float | None = DEFAULT_GIT_TIMEOUT,
 ) -> tuple[SyncStatus, str]:
     target_dir = root_dir / Path(*rec.local_path.split("/"))
     clone_url = _select_clone_url(rec, host_cfg)
@@ -73,20 +80,31 @@ def _sync_single_repo(
         if rec.sync_policy == "mirror":
             if not target_dir.exists():
                 target_dir.parent.mkdir(parents=True, exist_ok=True)
-                res = _run_git(["clone", "--mirror", clone_url, str(target_dir)])
+                res = _run_git(
+                    ["clone", "--mirror", clone_url, str(target_dir)],
+                    timeout=timeout,
+                )
                 if res.returncode != 0:
                     return "error", _format_git_error(res)
                 return "cloned", "mirrored repository"
 
-            res_bare = _run_git(["rev-parse", "--is-bare-repository"], cwd=target_dir)
+            res_bare = _run_git(
+                ["rev-parse", "--is-bare-repository"],
+                cwd=target_dir,
+                timeout=timeout,
+            )
             if res_bare.returncode != 0 or res_bare.stdout.strip() != "true":
                 return "error", f"directory exists and is not a bare mirror: {target_dir}"
 
-            res_url = _run_git(["remote", "set-url", "origin", clone_url], cwd=target_dir)
+            res_url = _run_git(
+                ["remote", "set-url", "origin", clone_url],
+                cwd=target_dir,
+                timeout=timeout,
+            )
             if res_url.returncode != 0:
                 return "error", _format_git_error(res_url)
 
-            res_upd = _run_git(["remote", "update", "--prune"], cwd=target_dir)
+            res_upd = _run_git(["remote", "update", "--prune"], cwd=target_dir, timeout=timeout)
             if res_upd.returncode != 0:
                 return "error", _format_git_error(res_upd)
             return "updated", "mirror updated"
@@ -94,7 +112,7 @@ def _sync_single_repo(
         # Standard 'sync' policy
         if not target_dir.exists():
             target_dir.parent.mkdir(parents=True, exist_ok=True)
-            res = _run_git(["clone", clone_url, str(target_dir)])
+            res = _run_git(["clone", clone_url, str(target_dir)], timeout=timeout)
             if res.returncode != 0:
                 return "error", _format_git_error(res)
             return "cloned", "cloned repository"
@@ -102,32 +120,36 @@ def _sync_single_repo(
         if not (target_dir / ".git").exists():
             return "error", f"directory exists without .git: {target_dir}"
 
-        res_url = _run_git(["remote", "set-url", "origin", clone_url], cwd=target_dir)
+        res_url = _run_git(
+            ["remote", "set-url", "origin", clone_url],
+            cwd=target_dir,
+            timeout=timeout,
+        )
         if res_url.returncode != 0:
             return "error", _format_git_error(res_url)
 
-        res_fetch = _run_git(["fetch", "--prune", "origin"], cwd=target_dir)
+        res_fetch = _run_git(["fetch", "--prune", "origin"], cwd=target_dir, timeout=timeout)
         if res_fetch.returncode != 0:
             return "error", _format_git_error(res_fetch)
 
-        res_status = _run_git(["status", "--porcelain"], cwd=target_dir)
+        res_status = _run_git(["status", "--porcelain"], cwd=target_dir, timeout=timeout)
         if res_status.returncode != 0:
             return "error", _format_git_error(res_status)
 
         if res_status.stdout.strip():
             return "dirty_skipped", "fetched; pull skipped due to dirty working tree"
 
-        res_head = _run_git(["rev-parse", "HEAD"], cwd=target_dir)
+        res_head = _run_git(["rev-parse", "HEAD"], cwd=target_dir, timeout=timeout)
         if res_head.returncode != 0:
             # Empty repository without commits yet
             return "up_to_date", "empty repository fetched"
         before_sha = res_head.stdout.strip()
 
-        res_pull = _run_git(["pull", "--ff-only"], cwd=target_dir)
+        res_pull = _run_git(["pull", "--ff-only"], cwd=target_dir, timeout=timeout)
         if res_pull.returncode != 0:
             return "error", _format_git_error(res_pull)
 
-        res_after = _run_git(["rev-parse", "HEAD"], cwd=target_dir)
+        res_after = _run_git(["rev-parse", "HEAD"], cwd=target_dir, timeout=timeout)
         after_sha = res_after.stdout.strip() if res_after.returncode == 0 else before_sha
 
         if after_sha != before_sha:
@@ -135,7 +157,8 @@ def _sync_single_repo(
         return "up_to_date", "already up to date"
 
     except subprocess.TimeoutExpired:
-        return "error", f"git command timed out after {int(_GIT_TIMEOUT)}s"
+        limit = f"{timeout:g}s" if timeout is not None else "configured limit"
+        return "error", f"git command timed out after {limit}"
     except OSError as exc:
         return "error", f"OS error: {exc}"
 
@@ -166,11 +189,13 @@ def sync_host_repos(
     include_forks: bool,
     verbose: bool,
     repo_filter: str | None = None,
+    git_timeout: float = DEFAULT_GIT_TIMEOUT,
 ) -> bool:
     """Synchronize eligible repositories for a host in parallel and update registry records."""
     effective_archived = include_archived or host_cfg.include_archived
     effective_forks = include_forks or host_cfg.include_forks
     max_workers = max(1, workers)
+    effective_timeout = _normalize_timeout(git_timeout)
 
     candidates: list[RepoRecord] = []
     for rec in sorted(registry.records.values(), key=lambda r: r.full_name.lower()):
@@ -216,7 +241,8 @@ def sync_host_repos(
 
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         future_map = {
-            executor.submit(_sync_single_repo, rec, root_dir, host_cfg): rec for rec in candidates
+            executor.submit(_sync_single_repo, rec, root_dir, host_cfg, effective_timeout): rec
+            for rec in candidates
         }
         for future in as_completed(future_map):
             rec = future_map[future]

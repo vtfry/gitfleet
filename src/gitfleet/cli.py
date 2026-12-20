@@ -3,10 +3,21 @@
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 from pathlib import Path
 
 from gitfleet import __version__
+
+
+def _parse_cli_timeout(raw: str) -> float:
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"invalid timeout value: {raw!r}") from exc
+    if not math.isfinite(value) or value < 0:
+        raise argparse.ArgumentTypeError("timeout must be a finite number >= 0")
+    return value
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -55,6 +66,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=4,
         help="Concurrent git worker threads (default: 4)",
+    )
+    sync_p.add_argument(
+        "--timeout",
+        type=_parse_cli_timeout,
+        default=None,
+        help="Per-command git timeout in seconds; 0 disables hard timeout (overrides config)",
     )
     sync_p.add_argument(
         "--dry-run",
@@ -152,6 +169,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
     from gitfleet.sync import sync_host_repos
 
     cfg = load_config(args.config)
+    effective_timeout = cfg.git_timeout if args.timeout is None else args.timeout
     hosts = [h for h in cfg.hosts if not args.host or h.host == args.host]
     if not hosts:
         print(f"Error: no matching host configuration found for {args.host!r}", file=sys.stderr)
@@ -184,7 +202,9 @@ def cmd_sync(args: argparse.Namespace) -> int:
                 include_forks=args.include_forks or host_cfg.include_forks,
                 verbose=args.verbose,
                 repo_filter=args.repo,
+                git_timeout=effective_timeout,
             )
+
             if has_errors:
                 exit_code = 1
 

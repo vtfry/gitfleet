@@ -109,7 +109,7 @@ class SyncEngineTests(unittest.TestCase):
         def fake_run_git(
             args: list[str],
             cwd: Path | None = None,
-            timeout: float = 300.0,
+            timeout: float = 900.0,
         ) -> subprocess.CompletedProcess[str]:
             executed_commands.append(args)
             if args[0] == "clone":
@@ -154,7 +154,7 @@ class SyncEngineTests(unittest.TestCase):
         def fake_run_git(
             args: list[str],
             cwd: Path | None = None,
-            timeout: float = 300.0,
+            timeout: float = 900.0,
         ) -> subprocess.CompletedProcess[str]:
             commands.append(args)
             if args == ["rev-parse", "--is-bare-repository"]:
@@ -187,7 +187,7 @@ class SyncEngineTests(unittest.TestCase):
         def fake_run_git(
             args: list[str],
             cwd: Path | None = None,
-            timeout: float = 300.0,
+            timeout: float = 900.0,
         ) -> subprocess.CompletedProcess[str]:
             if args[0] == "clone":
                 Path(args[2]).mkdir(parents=True, exist_ok=True)
@@ -245,6 +245,115 @@ class SyncEngineTests(unittest.TestCase):
 
         self.assertEqual(code, 1)
         self.assertIn("alice/missing", stderr_buf.getvalue())
+
+    def test_git_timeout_forwarding_and_timeout_error_message(self) -> None:
+        reg = HostRegistry(path=self.reg_path, host="github.com", provider="github")
+        reg.records["1"] = _make_record("1", "alice/huge", policy="sync")
+
+        seen_timeouts: list[float | None] = []
+
+        def fake_timeout(
+            args: list[str],
+            cwd: Path | None = None,
+            timeout: float | None = 900.0,
+        ) -> subprocess.CompletedProcess[str]:
+            seen_timeouts.append(timeout)
+            raise subprocess.TimeoutExpired(cmd=["git", *args], timeout=timeout or 0.0)
+
+        stderr_buf = io.StringIO()
+        with (
+            patch("gitfleet.sync._run_git", side_effect=fake_timeout),
+            patch("sys.stderr", stderr_buf),
+        ):
+            has_errors = sync_host_repos(
+                registry=reg,
+                root_dir=self.root_dir,
+                host_cfg=self.host_cfg,
+                workers=1,
+                dry_run=False,
+                include_archived=False,
+                include_forks=False,
+                verbose=False,
+                git_timeout=1200.0,
+            )
+
+        self.assertTrue(has_errors)
+        self.assertEqual(seen_timeouts, [1200.0])
+        self.assertEqual(reg.records["1"].last_sync_status, "error")
+        self.assertIn("git command timed out after 1200s", stderr_buf.getvalue())
+
+        seen_timeouts.clear()
+        with patch("gitfleet.sync._run_git", side_effect=fake_timeout):
+            sync_host_repos(
+                registry=reg,
+                root_dir=self.root_dir,
+                host_cfg=self.host_cfg,
+                workers=1,
+                dry_run=False,
+                include_archived=False,
+                include_forks=False,
+                verbose=False,
+                git_timeout=0.0,
+            )
+        self.assertEqual(seen_timeouts, [None])
+
+    def test_run_git_sets_stall_detection_env_defaults(self) -> None:
+        from gitfleet.sync import _run_git
+
+        captured_envs: list[dict[str, str]] = []
+
+        def fake_subprocess_run(
+            *args: object, **kwargs: object
+        ) -> subprocess.CompletedProcess[str]:
+            env = kwargs.get("env")
+            assert isinstance(env, dict)
+            captured_envs.append(env)
+            return _cp(["version"])
+
+        with (
+            patch.dict("os.environ", {}, clear=True),
+            patch("subprocess.run", side_effect=fake_subprocess_run),
+        ):
+            _run_git(["version"], timeout=45.0)
+
+        self.assertEqual(captured_envs[0]["GIT_TERMINAL_PROMPT"], "0")
+        self.assertEqual(captured_envs[0]["GIT_HTTP_LOW_SPEED_LIMIT"], "1000")
+        self.assertEqual(captured_envs[0]["GIT_HTTP_LOW_SPEED_TIME"], "60")
+
+        with (
+            patch.dict("os.environ", {"GIT_HTTP_LOW_SPEED_TIME": "180"}, clear=True),
+            patch("subprocess.run", side_effect=fake_subprocess_run),
+        ):
+            _run_git(["version"], timeout=None)
+
+        self.assertEqual(captured_envs[1]["GIT_HTTP_LOW_SPEED_TIME"], "180")
+
+    def test_cli_sync_timeout_flag_overrides_config(self) -> None:
+        from gitfleet.cli import main
+        from gitfleet.models import RepoMeta
+
+        cfg_path = Path(self._tmp.name) / "config.toml"
+        cfg_path.write_text(
+            f'target_root = "{self.root_dir.as_posix()}"\n'
+            f'registry_dir = "{self.reg_path.parent.as_posix()}"\n'
+            "git_timeout = 900\n\n"
+            '[[hosts]]\nhost = "github.com"\n',
+            encoding="utf-8",
+            newline="\n",
+        )
+
+        class _StubProvider:
+            def fetch_repos(self) -> list[RepoMeta]:
+                return []
+
+        with (
+            patch("gitfleet.providers.create_provider", return_value=_StubProvider()),
+            patch("gitfleet.sync.sync_host_repos", return_value=False) as mock_sync,
+        ):
+            code = main(["--config", str(cfg_path), "sync", "--timeout", "2400"])
+
+        self.assertEqual(code, 0)
+        self.assertEqual(mock_sync.call_args.kwargs["git_timeout"], 2400.0)
 
 
 if __name__ == "__main__":

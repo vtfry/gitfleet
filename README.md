@@ -45,6 +45,7 @@ Example `config.toml`:
 ```toml
 target_root = "./repos"
 registry_dir = "./registry"
+git_timeout = 900
 
 [[hosts]]
 host = "github.com"
@@ -80,12 +81,11 @@ uv run gitfleet sync
 
 Useful flags for `sync`:
 
-Useful flags for `sync`:
-
 - `--config <path>`: path to configuration file (default: `config.toml`)
 - `--host <host>`: limit sync to a single configured host
 - `--repo <target>`: synchronize a single repository by `full_name`, `remote_id`, or `local_path`
 - `--workers <n>`: number of parallel git workers
+- `--timeout <seconds>`: per-command git timeout in seconds (`0` disables hard timeout)
 - `--dry-run`: preview actions without executing `git` commands
 - `--include-archived` / `--include-forks`: override host-level filters for the current run
 - `--verbose`: print detailed per-repository progress
