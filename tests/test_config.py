@@ -1,0 +1,113 @@
+"""Unit tests for TOML configuration loading and validation."""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from gitfleet.config import ConfigError, load_config
+
+
+class ConfigLoaderTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp_dir = Path(self._tmp.name)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _write_toml(self, content: str) -> Path:
+        cfg_path = self.tmp_dir / "config.toml"
+        cfg_path.write_text(content, encoding="utf-8", newline="\n")
+        return cfg_path
+
+    def test_load_valid_config_with_defaults_and_relative_paths(self) -> None:
+        cfg_path = self._write_toml(
+            """
+            target_root = "./repos"
+            registry_dir = "./state/registry"
+
+            [[hosts]]
+            host = "github.com"
+
+            [[hosts]]
+            host = "git.example.org"
+            provider = "forgejo"
+            transport = "https"
+            token_env = "CUSTOM_TOKEN"
+            api_url = "https://git.example.org/api/v1/"
+            include_archived = true
+            include_forks = true
+            owner = "team-core"
+            """
+        )
+
+        cfg = load_config(cfg_path)
+        self.assertEqual(cfg.target_root, (self.tmp_dir / "repos").resolve())
+        self.assertEqual(cfg.registry_dir, (self.tmp_dir / "state" / "registry").resolve())
+        self.assertEqual(len(cfg.hosts), 2)
+
+        gh = cfg.hosts[0]
+        self.assertEqual(gh.host, "github.com")
+        self.assertEqual(gh.provider, "github")
+        self.assertEqual(gh.transport, "ssh")
+        self.assertEqual(gh.token_env, "GITHUB_TOKEN")
+        self.assertEqual(gh.api_url, "https://api.github.com")
+        self.assertFalse(gh.include_archived)
+        self.assertFalse(gh.include_forks)
+        self.assertIsNone(gh.owner)
+
+        fj = cfg.hosts[1]
+        self.assertEqual(fj.host, "git.example.org")
+        self.assertEqual(fj.provider, "forgejo")
+        self.assertEqual(fj.transport, "https")
+        self.assertEqual(fj.token_env, "CUSTOM_TOKEN")
+        self.assertEqual(fj.api_url, "https://git.example.org/api/v1")
+        self.assertTrue(fj.include_archived)
+        self.assertTrue(fj.include_forks)
+        self.assertEqual(fj.owner, "team-core")
+
+    def test_missing_file_raises_config_error(self) -> None:
+        missing = self.tmp_dir / "does-not-exist.toml"
+        with self.assertRaises(ConfigError):
+            load_config(missing)
+
+    def test_invalid_transport_raises_config_error(self) -> None:
+        cfg_path = self._write_toml(
+            """
+            [[hosts]]
+            host = "github.com"
+            transport = "ftp"
+            """
+        )
+        with self.assertRaises(ConfigError):
+            load_config(cfg_path)
+
+    def test_duplicate_host_raises_config_error(self) -> None:
+        cfg_path = self._write_toml(
+            """
+            [[hosts]]
+            host = "github.com"
+
+            [[hosts]]
+            host = "github.com"
+            """
+        )
+        with self.assertRaises(ConfigError):
+            load_config(cfg_path)
+
+    def test_non_boolean_flag_raises_config_error(self) -> None:
+        cfg_path = self._write_toml(
+            """
+            [[hosts]]
+            host = "github.com"
+            include_forks = "yes"
+            """
+        )
+        with self.assertRaises(ConfigError):
+            load_config(cfg_path)
+
+
+if __name__ == "__main__":
+    unittest.main()

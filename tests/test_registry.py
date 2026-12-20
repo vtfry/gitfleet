@@ -1,0 +1,151 @@
+"""Unit tests for the atomic per-host JSON state registry."""
+
+from __future__ import annotations
+
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from gitfleet.models import HostConfig, RepoMeta
+from gitfleet.registry import (
+    HostRegistry,
+    RegistryError,
+    load_all_registries,
+    render_repo_list,
+    render_status_summary,
+    set_repo_policy,
+)
+
+
+def _make_meta(
+    remote_id: str,
+    name: str,
+    full_name: str,
+    private: bool = False,
+    archived: bool = False,
+) -> RepoMeta:
+    return RepoMeta(
+        remote_id=remote_id,
+        name=name,
+        full_name=full_name,
+        clone_url_ssh=f"git@github.com:{full_name}.git",
+        clone_url_https=f"https://github.com/{full_name}.git",
+        private=private,
+        archived=archived,
+        fork=False,
+        disabled=False,
+        default_branch="main",
+        topics=("python", "cli"),
+        pushed_at="2026-12-18T10:00:00Z",
+    )
+
+
+class HostRegistryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.reg_dir = Path(self._tmp.name)
+        self.host_cfg = HostConfig(host="github.com", provider="github")
+        self.reg_path = self.reg_dir / "github.com.json"
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_merge_preserves_local_path_and_policy_on_rename(self) -> None:
+        reg = HostRegistry.load(self.reg_path, self.host_cfg)
+        repo_v1 = _make_meta("101", "old-name", "alice/old-name")
+        repo_keep = _make_meta("102", "utils", "alice/utils", private=True)
+        reg.merge_remote([repo_v1, repo_keep])
+        reg.records["101"].sync_policy = "mirror"
+        reg.records["101"].last_sync_status = "cloned"
+        reg.save()
+
+        # Reload and simulate rename of 101 + removal of 102 upstream
+        reloaded = HostRegistry.load(self.reg_path, self.host_cfg)
+        repo_v2 = _make_meta("101", "new-name", "alice/new-name")
+        reloaded.merge_remote([repo_v2])
+        reloaded.save()
+
+        final_reg = HostRegistry.load(self.reg_path, self.host_cfg)
+        rec_101 = final_reg.records["101"]
+        self.assertEqual(rec_101.name, "new-name")
+        self.assertEqual(rec_101.full_name, "alice/new-name")
+        self.assertEqual(rec_101.local_path, "github.com/alice/old-name")
+        self.assertEqual(rec_101.sync_policy, "mirror")
+        self.assertEqual(rec_101.last_sync_status, "cloned")
+        self.assertFalse(rec_101.removed_upstream)
+
+        rec_102 = final_reg.records["102"]
+        self.assertTrue(rec_102.removed_upstream)
+
+    def test_set_repo_policy_updates_and_saves(self) -> None:
+        reg = HostRegistry.load(self.reg_path, self.host_cfg)
+        reg.merge_remote([_make_meta("201", "demo", "alice/demo")])
+        reg.save()
+
+        updated = set_repo_policy(
+            registry_dir=self.reg_dir,
+            target="alice/demo",
+            policy="ignore",
+            host_filter="github.com",
+        )
+        self.assertTrue(updated)
+
+        reloaded = HostRegistry.load(self.reg_path, self.host_cfg)
+        self.assertEqual(reloaded.records["201"].sync_policy, "ignore")
+
+        missing = set_repo_policy(
+            registry_dir=self.reg_dir,
+            target="alice/unknown",
+            policy="sync",
+            host_filter=None,
+        )
+        self.assertFalse(missing)
+
+    def test_set_repo_policy_rejects_invalid_policy(self) -> None:
+        with self.assertRaises(RegistryError):
+            set_repo_policy(
+                registry_dir=self.reg_dir,
+                target="alice/demo",
+                policy="delete",
+                host_filter=None,
+            )
+
+    def test_render_list_and_status_outputs(self) -> None:
+        reg = HostRegistry.load(self.reg_path, self.host_cfg)
+        reg.merge_remote(
+            [
+                _make_meta("301", "pub", "alice/pub", private=False, archived=False),
+                _make_meta("302", "priv", "alice/priv", private=True, archived=True),
+            ]
+        )
+        reg.save()
+
+        loaded = load_all_registries(self.reg_dir, host_filter=None)
+        self.assertEqual(len(loaded), 1)
+
+        buf_json = io.StringIO()
+        with patch("sys.stdout", buf_json):
+            render_repo_list(
+                registries=loaded,
+                visibility="private",
+                archived="include",
+                policy="all",
+                output_format="json",
+            )
+        parsed = json.loads(buf_json.getvalue())
+        self.assertEqual(len(parsed), 1)
+        self.assertEqual(parsed[0]["remote_id"], "302")
+
+        buf_status = io.StringIO()
+        with patch("sys.stdout", buf_status):
+            render_status_summary(loaded)
+        status_text = buf_status.getvalue()
+        self.assertIn("github.com", status_text)
+        self.assertIn("TOTAL", status_text)
+
+
+if __name__ == "__main__":
+    unittest.main()
