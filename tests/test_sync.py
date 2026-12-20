@@ -179,6 +179,73 @@ class SyncEngineTests(unittest.TestCase):
         self.assertTrue(any(cmd[:2] == ["clone", "--mirror"] for cmd in commands))
         self.assertIn(["remote", "update", "--prune"], commands)
 
+    def test_repo_filter_syncs_single_repo_without_touching_others(self) -> None:
+        reg = HostRegistry(path=self.reg_path, host="github.com", provider="github")
+        reg.records["1"] = _make_record("1", "alice/untouched", policy="sync")
+        reg.records["2"] = _make_record("2", "alice/target", policy="ignore")
+
+        def fake_run_git(
+            args: list[str],
+            cwd: Path | None = None,
+            timeout: float = 300.0,
+        ) -> subprocess.CompletedProcess[str]:
+            if args[0] == "clone":
+                Path(args[2]).mkdir(parents=True, exist_ok=True)
+            return _cp(args, returncode=0)
+
+        with patch("gitfleet.sync._run_git", side_effect=fake_run_git):
+            has_errors = sync_host_repos(
+                registry=reg,
+                root_dir=self.root_dir,
+                host_cfg=self.host_cfg,
+                workers=1,
+                dry_run=False,
+                include_archived=False,
+                include_forks=False,
+                verbose=False,
+                repo_filter="alice/target",
+            )
+
+        self.assertFalse(has_errors)
+        self.assertEqual(reg.records["1"].last_sync_status, "pending")
+        self.assertEqual(reg.records["2"].last_sync_status, "cloned")
+        self.assertEqual(reg.records["2"].sync_policy, "ignore")
+
+    def test_cli_sync_repo_flag_reports_error_when_missing(self) -> None:
+        from gitfleet.cli import main
+        from gitfleet.models import RepoMeta
+
+        cfg_path = Path(self._tmp.name) / "config.toml"
+        cfg_path.write_text(
+            f'target_root = "{self.root_dir.as_posix()}"\n'
+            f'registry_dir = "{self.reg_path.parent.as_posix()}"\n\n'
+            '[[hosts]]\nhost = "github.com"\n',
+            encoding="utf-8",
+            newline="\n",
+        )
+
+        class _StubProvider:
+            def fetch_repos(self) -> list[RepoMeta]:
+                return [
+                    RepoMeta(
+                        remote_id="1",
+                        name="existing",
+                        full_name="alice/existing",
+                        clone_url_ssh="git@github.com:alice/existing.git",
+                        clone_url_https="https://github.com",
+                    )
+                ]
+
+        stderr_buf = io.StringIO()
+        with (
+            patch("gitfleet.providers.create_provider", return_value=_StubProvider()),
+            patch("sys.stderr", stderr_buf),
+        ):
+            code = main(["--config", str(cfg_path), "sync", "--repo", "alice/missing"])
+
+        self.assertEqual(code, 1)
+        self.assertIn("alice/missing", stderr_buf.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

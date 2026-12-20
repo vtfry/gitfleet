@@ -47,6 +47,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="Restrict operation to a single configured host (e.g. github.com)",
     )
     sync_p.add_argument(
+        "--repo",
+        help="Synchronize a single repository by full_name, remote_id, or local_path",
+    )
+    sync_p.add_argument(
         "--workers",
         type=int,
         default=4,
@@ -154,11 +158,20 @@ def cmd_sync(args: argparse.Namespace) -> int:
         return 2
 
     exit_code = 0
+    matched_any_repo = False
     for host_cfg in hosts:
         provider = create_provider(host_cfg)
         registry = HostRegistry.load(cfg.registry_dir / f"{host_cfg.host}.json", host_cfg)
         remote_repos = provider.fetch_repos()
         registry.merge_remote(remote_repos)
+
+        if args.repo is not None:
+            has_target = any(
+                args.repo in {rec.remote_id, rec.full_name, rec.local_path}
+                for rec in registry.records.values()
+            )
+            if has_target:
+                matched_any_repo = True
 
         if not args.metadata_only:
             has_errors = sync_host_repos(
@@ -170,12 +183,17 @@ def cmd_sync(args: argparse.Namespace) -> int:
                 include_archived=args.include_archived or host_cfg.include_archived,
                 include_forks=args.include_forks or host_cfg.include_forks,
                 verbose=args.verbose,
+                repo_filter=args.repo,
             )
             if has_errors:
                 exit_code = 1
 
         if not args.dry_run:
             registry.save()
+
+    if args.repo is not None and not matched_any_repo:
+        print(f"Error: repository {args.repo!r} not found in registries.", file=sys.stderr)
+        return 1
 
     return exit_code
 
