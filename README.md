@@ -1,0 +1,155 @@
+# gitfleet
+
+Cross-platform (Windows and Linux) CLI utility for harvesting repository metadata from Git hosting services and synchronizing local clones with an atomic per-host JSON state registry.
+
+## Features
+
+- **Zero runtime dependencies**: built exclusively on the Python 3.13+ standard library (`urllib.request`, `json`, `tomllib`, `subprocess`, `concurrent.futures`).
+- **Atomic per-host registry**: tracks repositories by immutable `remote_id` in `registry/<host>.json`, preserving local paths and sync policies across upstream renames and flagging deleted upstream repositories (`removed_upstream`).
+- **Safe parallel synchronization**: wraps system `git` via `ThreadPoolExecutor`, leveraging native SSH keys, credential helpers, and proxy settings. Skips `git pull --ff-only` automatically when local uncommitted changes are detected (`dirty_skipped`).
+- **Flexible sync policies**: per-repository control via `sync`, `mirror` (`--mirror` / `remote update --prune`), and `ignore`.
+- **Extensible provider architecture**: clean `GitProvider` protocol (`src/gitfleet/providers/`) ready for GitHub (implemented) as well as GitLab, Gitea, and Forgejo.
+
+## Requirements
+
+- Python 3.13 or newer
+- `git` available in `PATH`
+- `uv` (recommended for environment and dependency management)
+
+## Installation
+
+Clone the repository and synchronize the virtual environment using `uv`:
+
+```bash
+git clone <your-repo-url> gitfleet
+cd gitfleet
+uv sync
+```
+
+Verify the CLI entrypoint:
+
+```bash
+uv run gitfleet --help
+```
+
+## Configuration
+
+Copy `config.example.toml` to `config.toml` and adjust paths and host entries:
+
+```bash
+cp config.example.toml config.toml
+```
+
+Example `config.toml`:
+
+```toml
+target_root = "./repos"
+registry_dir = "./registry"
+
+[[hosts]]
+host = "github.com"
+provider = "github"
+transport = "ssh"
+token_env = "GITHUB_TOKEN"
+api_url = "https://api.github.com"
+include_archived = false
+include_forks = false
+```
+
+Export your personal access token before syncing private repositories or authenticated user endpoints:
+
+```bash
+# Linux / macOS
+export GITHUB_TOKEN="ghp_your_token_here"
+
+# Windows PowerShell
+$env:GITHUB_TOKEN = "ghp_your_token_here"
+```
+
+If `owner` is set on a GitHub host entry, public repositories for that user or organization can also be harvested without a token.
+
+## CLI Usage
+
+### Synchronize repositories
+
+Fetch metadata from configured hosts, update the per-host JSON registries, and clone/update repositories:
+
+```bash
+uv run gitfleet sync
+```
+
+Useful flags for `sync`:
+
+Useful flags for `sync`:
+
+- `--config <path>`: path to configuration file (default: `config.toml`)
+- `--host <host>`: limit sync to a single configured host
+- `--repo <target>`: synchronize a single repository by `full_name`, `remote_id`, or `local_path`
+- `--workers <n>`: number of parallel git workers
+- `--dry-run`: preview actions without executing `git` commands
+- `--include-archived` / `--include-forks`: override host-level filters for the current run
+- `--verbose`: print detailed per-repository progress
+
+### List tracked repositories
+
+Inspect repositories stored in the local registry:
+
+```bash
+uv run gitfleet list
+uv run gitfleet list --visibility private --policy sync
+uv run gitfleet list --archived only --format json
+```
+
+### Set repository sync policy
+
+Change how a specific repository is handled (`sync`, `mirror`, or `ignore`):
+
+```bash
+uv run gitfleet policy owner/repo ignore
+uv run gitfleet policy --host github.com owner/repo mirror
+```
+
+### View registry status summary
+
+Display aggregated counts per host (`TOTAL`, `SYNC`, `MIRROR`, `IGNORE`, `ARCHIVED`, `REMOVED`, `ERRORS`):
+
+```bash
+uv run gitfleet status
+```
+
+## Development
+
+Common tasks are wrapped in the `Makefile`:
+
+```bash
+make check       # Run ruff linter, formatter check, and ASCII check
+make test        # Run unit test suite
+make fmt         # Format code with ruff
+make status      # Show local registry summary
+```
+
+## Project Layout
+
+```text
+gitfleet/
+|-- config.example.toml
+|-- Makefile
+|-- pyproject.toml
+|-- src/
+|   `-- gitfleet/
+|       |-- __init__.py
+|       |-- cli.py
+|       |-- config.py
+|       |-- models.py
+|       |-- registry.py
+|       |-- sync.py
+|       `-- providers/
+|           |-- __init__.py
+|           |-- base.py
+|           `-- github.py
+`-- tests/
+    |-- test_config.py
+    |-- test_github.py
+    |-- test_registry.py
+    `-- test_sync.py
+```
