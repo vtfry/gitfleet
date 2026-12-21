@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from gitfleet import __version__
+from gitfleet.models import VALID_STATUSES
 
 
 def _parse_cli_timeout(raw: str) -> float:
@@ -140,6 +141,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Filter by local sync policy (default: all)",
     )
     list_p.add_argument(
+        "--status",
+        choices=("all", *sorted(VALID_STATUSES)),
+        default="all",
+        help="Filter by last sync status (default: all)",
+    )
+    list_p.add_argument(
         "--format",
         dest="output_format",
         choices=("table", "json"),
@@ -244,6 +251,7 @@ def cmd_list(args: argparse.Namespace) -> int:
         visibility=args.visibility,
         archived=args.archived,
         policy=args.policy,
+        status=args.status,
         output_format=args.output_format,
     )
     return 0

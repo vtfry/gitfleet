@@ -60,7 +60,7 @@ include_forks = false
 Export your personal access token before syncing private repositories or authenticated user endpoints:
 
 ```bash
-# Linux / macOS
+# Linux
 export GITHUB_TOKEN="ghp_your_token_here"
 
 # Windows PowerShell
@@ -88,6 +88,7 @@ Useful flags for `sync`:
 - `--repo <target>`: synchronize a single repository by `full_name`, `remote_id`, or `local_path`
 - `--workers <n>`: number of parallel git workers
 - `--timeout <seconds>`: per-command git timeout in seconds (`0` disables hard timeout)
+- `--metadata-only`: refresh registries without cloning or updating repositories
 - `--dry-run`: preview actions without executing `git` commands
 - `--include-archived` / `--include-forks`: override host-level filters for the current run
 - `--verbose`: print detailed per-repository progress
@@ -99,7 +100,8 @@ Inspect repositories stored in the local registry:
 ```bash
 uv run gitfleet list
 uv run gitfleet list --visibility private --policy sync
-uv run gitfleet list --archived only --format json
+uv run gitfleet list --status error --format json
+uv run gitfleet list --archived yes --format json
 ```
 
 ### Set repository sync policy
@@ -113,7 +115,7 @@ uv run gitfleet policy --host github.com owner/repo mirror
 
 ### View registry status summary
 
-Display aggregated counts per host (`TOTAL`, `SYNC`, `MIRROR`, `IGNORE`, `ARCHIVED`, `REMOVED`, `ERRORS`):
+Display aggregated counts per host (`TOTAL`, `SYNC`, `MIRROR`, `IGNORE`, `ARCHIVED`, `REMOVED`, `PENDING`, `ERRORS`):
 
 ```bash
 uv run gitfleet status

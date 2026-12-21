@@ -192,18 +192,22 @@ def _matches_filters(
     visibility: str,
     archived: str,
     policy: str,
+    status: str = "all",
 ) -> bool:
     if visibility == "public" and rec.private:
         return False
     if visibility == "private" and not rec.private:
         return False
 
-    if archived == "only" and not rec.archived:
+    if archived in {"yes", "only"} and not rec.archived:
         return False
-    if archived == "exclude" and rec.archived:
+    if archived in {"no", "exclude"} and rec.archived:
         return False
 
-    if policy != "all" and rec.sync_policy != policy:  # noqa: SIM103
+    if policy != "all" and rec.sync_policy != policy:
+        return False
+
+    if status != "all" and rec.last_sync_status != status:  # noqa: SIM103
         return False
 
     return True
@@ -230,12 +234,19 @@ def render_repo_list(
     archived: str,
     policy: str,
     output_format: str,
+    status: str = "all",
 ) -> None:
     """Filter and print repository records across registries as a table or JSON."""
     matched: list[tuple[str, RepoRecord]] = []
     for reg in registries:
         for rec in reg.records.values():
-            if _matches_filters(rec, visibility=visibility, archived=archived, policy=policy):
+            if _matches_filters(
+                rec,
+                visibility=visibility,
+                archived=archived,
+                policy=policy,
+                status=status,
+            ):
                 matched.append((reg.host, rec))
 
     matched.sort(key=lambda item: (item[0].lower(), item[1].full_name.lower()))
@@ -324,11 +335,12 @@ def render_status_summary(registries: list[HostRegistry]) -> None:
         "IGNORE",
         "ARCHIVED",
         "REMOVED",
+        "PENDING",
         "ERRORS",
         "UPDATED_AT",
     ]
     rows: list[list[str]] = []
-    totals = [0, 0, 0, 0, 0, 0, 0]
+    totals = [0, 0, 0, 0, 0, 0, 0, 0]
 
     for reg in sorted(registries, key=lambda r: r.host.lower()):
         recs = list(reg.records.values())
@@ -338,9 +350,19 @@ def render_status_summary(registries: list[HostRegistry]) -> None:
         ignore_cnt = sum(1 for r in recs if r.sync_policy == "ignore")
         arch_cnt = sum(1 for r in recs if r.archived)
         rem_cnt = sum(1 for r in recs if r.removed_upstream)
+        pend_cnt = sum(1 for r in recs if r.last_sync_status == "pending")
         err_cnt = sum(1 for r in recs if r.last_sync_status == "error")
 
-        counts = [total, sync_cnt, mirror_cnt, ignore_cnt, arch_cnt, rem_cnt, err_cnt]
+        counts = [
+            total,
+            sync_cnt,
+            mirror_cnt,
+            ignore_cnt,
+            arch_cnt,
+            rem_cnt,
+            pend_cnt,
+            err_cnt,
+        ]
         for idx, val in enumerate(counts):
             totals[idx] += val
 

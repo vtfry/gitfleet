@@ -144,7 +144,50 @@ class HostRegistryTests(unittest.TestCase):
             render_status_summary(loaded)
         status_text = buf_status.getvalue()
         self.assertIn("github.com", status_text)
+        self.assertIn("PENDING", status_text)
         self.assertIn("TOTAL", status_text)
+
+    def test_render_repo_list_filters_by_status_and_archived(self) -> None:
+        reg = HostRegistry.load(self.reg_path, self.host_cfg)
+        reg.merge_remote(
+            [
+                _make_meta("401", "ok-repo", "alice/ok-repo", archived=False),
+                _make_meta("402", "err-repo", "alice/err-repo", archived=True),
+                _make_meta("403", "pend-repo", "alice/pend-repo", archived=False),
+            ]
+        )
+        reg.records["401"].last_sync_status = "cloned"
+        reg.records["402"].last_sync_status = "error"
+        reg.save()
+
+        loaded = load_all_registries(self.reg_dir, host_filter=None)
+
+        buf_err = io.StringIO()
+        with patch("sys.stdout", buf_err):
+            render_repo_list(
+                registries=loaded,
+                visibility="all",
+                archived="yes",
+                policy="all",
+                status="error",
+                output_format="json",
+            )
+        err_items = json.loads(buf_err.getvalue())
+        self.assertEqual([item["full_name"] for item in err_items], ["alice/err-repo"])
+
+        buf_pend = io.StringIO()
+        with patch("sys.stdout", buf_pend):
+            render_repo_list(
+                registries=loaded,
+                visibility="all",
+                archived="no",
+                policy="all",
+                status="pending",
+                output_format="table",
+            )
+        pend_table = buf_pend.getvalue()
+        self.assertIn("alice/pend-repo", pend_table)
+        self.assertNotIn("alice/ok-repo", pend_table)
 
 
 if __name__ == "__main__":
