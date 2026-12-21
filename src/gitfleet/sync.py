@@ -238,8 +238,10 @@ def sync_host_repos(
 
     has_errors = False
     print_lock = threading.Lock()
+    completed_ids: set[str] = set()
 
-    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+    executor = ThreadPoolExecutor(max_workers=max_workers)
+    try:
         future_map = {
             executor.submit(_sync_single_repo, rec, root_dir, host_cfg, effective_timeout): rec
             for rec in candidates
@@ -247,6 +249,7 @@ def sync_host_repos(
         for future in as_completed(future_map):
             rec = future_map[future]
             status, detail = future.result()
+            completed_ids.add(rec.remote_id)
             rec.last_sync_status = status
             if status != "error":
                 rec.last_synced_at = _utc_now_iso()
@@ -260,5 +263,17 @@ def sync_host_repos(
                         f"[{host_cfg.host}] {status}: {rec.full_name} ({detail})",
                         file=stream,
                     )
+    except KeyboardInterrupt:
+        with print_lock:
+            for rec in candidates:
+                if rec.remote_id not in completed_ids:
+                    rec.last_sync_status = "error"
+                    print(
+                        f"[{host_cfg.host}] interrupted: {rec.full_name}",
+                        file=sys.stderr,
+                    )
+        raise
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
 
     return has_errors

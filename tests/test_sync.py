@@ -355,6 +355,65 @@ class SyncEngineTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(mock_sync.call_args.kwargs["git_timeout"], 2400.0)
 
+    def test_keyboard_interrupt_marks_unfinished_and_saves_registry(self) -> None:
+        from gitfleet.cli import main
+        from gitfleet.models import RepoMeta
+
+        cfg_path = Path(self._tmp.name) / "config.toml"
+        cfg_path.write_text(
+            f'target_root = "{self.root_dir.as_posix()}"\n'
+            f'registry_dir = "{self.reg_path.parent.as_posix()}"\n\n'
+            '[[hosts]]\nhost = "github.com"\n',
+            encoding="utf-8",
+            newline="\n",
+        )
+
+        class _StubProvider:
+            def fetch_repos(self) -> list[RepoMeta]:
+                return [
+                    RepoMeta(
+                        remote_id="1",
+                        name="first",
+                        full_name="alice/first",
+                        clone_url_ssh="git@github.com:alice/first.git",
+                        clone_url_https="https://github.com",
+                    ),
+                    RepoMeta(
+                        remote_id="2",
+                        name="second",
+                        full_name="alice/second",
+                        clone_url_ssh="git@github.com:alice/second.git",
+                        clone_url_https="https://github.com",
+                    ),
+                ]
+
+        def fake_run_git(
+            args: list[str],
+            cwd: Path | None = None,
+            timeout: float | None = 900.0,
+        ) -> subprocess.CompletedProcess[str]:
+            if args[0] == "clone" and "alice/first" in args[1]:
+                Path(args[2]).mkdir(parents=True, exist_ok=True)
+                return _cp(args, returncode=0)
+            raise KeyboardInterrupt
+
+        stderr_buf = io.StringIO()
+        with (
+            patch("gitfleet.providers.create_provider", return_value=_StubProvider()),
+            patch("gitfleet.sync._run_git", side_effect=fake_run_git),
+            patch("sys.stderr", stderr_buf),
+        ):
+            code = main(["sync", "-c", str(cfg_path), "--workers", "1"])
+
+        self.assertEqual(code, 130)
+        self.assertIn("interrupted: alice/second", stderr_buf.getvalue())
+
+        saved = HostRegistry.load(self.reg_path, self.host_cfg)
+        self.assertEqual(saved.records["1"].last_sync_status, "cloned")
+        self.assertIsNotNone(saved.records["1"].last_synced_at)
+        self.assertEqual(saved.records["2"].last_sync_status, "error")
+        self.assertIsNone(saved.records["2"].last_synced_at)
+
 
 if __name__ == "__main__":
     unittest.main()
