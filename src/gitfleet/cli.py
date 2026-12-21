@@ -20,11 +20,48 @@ def _parse_cli_timeout(raw: str) -> float:
     return value
 
 
+def _build_common_parser() -> argparse.ArgumentParser:
+    """Construct shared options accepted both before and after a subcommand."""
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument(
+        "-c",
+        "--config",
+        type=Path,
+        default=argparse.SUPPRESS,
+        help="Path to TOML configuration file (default: config.toml)",
+    )
+    common.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="Enable verbose diagnostic output",
+    )
+    common.add_argument(
+        "--host",
+        default=argparse.SUPPRESS,
+        help="Restrict operation to a single configured host (e.g. github.com)",
+    )
+    return common
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Construct top-level CLI argument parser."""
+    common = _build_common_parser()
+    examples = (
+        "examples:\n"
+        "  gitfleet sync -c config.toml --host github.com -v\n"
+        "  gitfleet sync --repo owner/repo --timeout 1800 -v\n"
+        "  gitfleet list --visibility private --policy sync\n"
+        "  gitfleet policy owner/repo mirror\n"
+        "  gitfleet status --host github.com"
+    )
     parser = argparse.ArgumentParser(
         prog="gitfleet",
         description="Extensible multi-host Git repository harvester and state registry.",
+        epilog=examples,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        parents=[common],
     )
     parser.add_argument(
         "-V",
@@ -32,30 +69,14 @@ def build_parser() -> argparse.ArgumentParser:
         action="version",
         version=f"%(prog)s {__version__}",
     )
-    parser.add_argument(
-        "-c",
-        "--config",
-        type=Path,
-        default=Path("config.toml"),
-        help="Path to TOML configuration file (default: config.toml)",
-    )
-    parser.add_argument(
-        "-v",
-        "--verbose",
-        action="store_true",
-        help="Enable verbose diagnostic output",
-    )
 
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     # --- sync ---
     sync_p = subparsers.add_parser(
         "sync",
+        parents=[common],
         help="Fetch remote metadata, update registry, and clone/update repositories",
-    )
-    sync_p.add_argument(
-        "--host",
-        help="Restrict operation to a single configured host (e.g. github.com)",
     )
     sync_p.add_argument(
         "--repo",
@@ -97,11 +118,8 @@ def build_parser() -> argparse.ArgumentParser:
     # --- list ---
     list_p = subparsers.add_parser(
         "list",
+        parents=[common],
         help="Query repositories stored in local per-host registries",
-    )
-    list_p.add_argument(
-        "--host",
-        help="Filter by host (e.g. github.com)",
     )
     list_p.add_argument(
         "--visibility",
@@ -132,6 +150,7 @@ def build_parser() -> argparse.ArgumentParser:
     # --- policy ---
     policy_p = subparsers.add_parser(
         "policy",
+        parents=[common],
         help="Update sync_policy (sync | ignore | mirror) for a repository in registry",
     )
     policy_p.add_argument(
@@ -143,26 +162,20 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("sync", "ignore", "mirror"),
         help="New synchronization policy",
     )
-    policy_p.add_argument(
-        "--host",
-        help="Target host registry (required if full_name is ambiguous across hosts)",
-    )
 
     # --- status ---
-    status_p = subparsers.add_parser(
+    subparsers.add_parser(
         "status",
+        parents=[common],
         help="Show summary statistics across per-host registries",
-    )
-    status_p.add_argument(
-        "--host",
-        help="Show statistics for a specific host only",
     )
 
     return parser
 
 
 def cmd_sync(args: argparse.Namespace) -> int:
-    """Handle ``gitfleet sync`` subcommand."""
+    """Handle 'gitfleet sync' subcommand."""
+
     from gitfleet.config import load_config
     from gitfleet.providers import create_provider
     from gitfleet.registry import HostRegistry
@@ -265,10 +278,21 @@ def cmd_status(args: argparse.Namespace) -> int:
     return 0
 
 
+def _apply_shared_defaults(args: argparse.Namespace) -> argparse.Namespace:
+    """Populate default values for shared options suppressed during subparser routing."""
+    if not hasattr(args, "config"):
+        args.config = Path("config.toml")
+    if not hasattr(args, "verbose"):
+        args.verbose = False
+    if not hasattr(args, "host"):
+        args.host = None
+    return args
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI entrypoint registered in pyproject.toml."""
     parser = build_parser()
-    args = parser.parse_args(argv)
+    args = _apply_shared_defaults(parser.parse_args(argv))
 
     handlers = {
         "sync": cmd_sync,

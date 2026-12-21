@@ -71,6 +71,8 @@ If `owner` is set on a GitHub host entry, public repositories for that user or o
 
 ## CLI Usage
 
+Shared options `-c`/`--config <path>`, `-v`/`--verbose`, and `--host <host>` can be placed either before or after any subcommand (`sync`, `list`, `policy`, `status`).
+
 ### Synchronize repositories
 
 Fetch metadata from configured hosts, update the per-host JSON registries, and clone/update repositories:
@@ -149,6 +151,7 @@ gitfleet/
 |           |-- base.py
 |           `-- github.py
 `-- tests/
+    |-- test_cli.py
     |-- test_config.py
     |-- test_github.py
     |-- test_registry.py
