@@ -7,12 +7,14 @@ from typing import Final
 
 from gitfleet.models import HostConfig
 from gitfleet.providers.base import GitProvider, ProviderError
+from gitfleet.providers.gitea import GiteaProvider
 from gitfleet.providers.github import GitHubProvider
 
 __all__ = (
     "SUPPORTED_PROVIDERS",
     "GitHubProvider",
     "GitProvider",
+    "GiteaProvider",
     "ProviderError",
     "ProviderFactory",
     "create_provider",
@@ -21,6 +23,8 @@ __all__ = (
 ProviderFactory = Callable[[HostConfig], GitProvider]
 
 _PROVIDER_REGISTRY: dict[str, ProviderFactory] = {
+    "forgejo": GiteaProvider,
+    "gitea": GiteaProvider,
     "github": GitHubProvider,
 }
 

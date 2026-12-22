@@ -151,11 +151,13 @@ gitfleet/
 |       `-- providers/
 |           |-- __init__.py
 |           |-- base.py
+|           |-- gitea.py
 |           `-- github.py
 `-- tests/
     |-- test_cli.py
     |-- test_config.py
     |-- test_github.py
+    |-- test_gitea.py
     |-- test_registry.py
     `-- test_sync.py
 ```
