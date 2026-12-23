@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: [master, "ci/**"]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  lint:
+    name: Lint & Static Checks
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up uv and Python 3.13
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.13"
+          enable-cache: true
+
+      - name: Install dev dependencies
+        run: uv sync --locked
+
+      - name: Check ASCII-only policy
+        run: |
+          uv run python -c "import pathlib, subprocess, sys; skip = {'.md', '.png', '.jpg', '.ico', '.whl', '.zip', '.gz'}; files = subprocess.check_output(['git', 'ls-files', '-z']).decode('utf-8').split('\0'); bad = [f'{f}:{i}' for f in files if f and pathlib.Path(f).suffix.lower() not in skip for i, line in enumerate(pathlib.Path(f).read_bytes().splitlines(), 1) if not line.isascii()]; sys.exit('\n'.join(['Non-ASCII found:', *bad])) if bad else None"
+
+      - name: Run ruff linter
+        run: uv run ruff check .
+
+      - name: Check ruff formatting
+        run: uv run ruff format --check .
+
+  test:
+    name: Test (${{ matrix.os }} / Python ${{ matrix.python-version }})
+    needs: lint
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.13", "3.14"]
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up uv and Python ${{ matrix.python-version }}
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: ${{ matrix.python-version }}
+          enable-cache: true
+
+      - name: Install dev dependencies
+        run: uv sync --locked
+
+      - name: Run unit tests
+        run: uv run python -m unittest discover -s tests -v
+
+      - name: Verify package build and CLI entrypoints
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.13'
+        run: |
+          uv build
+          uv run gitfleet --help
+          uv run gf --help
