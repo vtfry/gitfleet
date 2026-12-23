@@ -9,10 +9,12 @@ from gitfleet.models import HostConfig
 from gitfleet.providers.base import GitProvider, ProviderError
 from gitfleet.providers.gitea import GiteaProvider
 from gitfleet.providers.github import GitHubProvider
+from gitfleet.providers.gitlab import GitLabProvider
 
 __all__ = (
     "SUPPORTED_PROVIDERS",
     "GitHubProvider",
+    "GitLabProvider",
     "GitProvider",
     "GiteaProvider",
     "ProviderError",
@@ -26,6 +28,7 @@ _PROVIDER_REGISTRY: dict[str, ProviderFactory] = {
     "forgejo": GiteaProvider,
     "gitea": GiteaProvider,
     "github": GitHubProvider,
+    "gitlab": GitLabProvider,
 }
 
 SUPPORTED_PROVIDERS: Final[frozenset[str]] = frozenset(_PROVIDER_REGISTRY)
