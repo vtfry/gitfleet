@@ -8,7 +8,7 @@ Cross-platform (Windows and Linux) CLI utility for harvesting repository metadat
 - **Atomic per-host registry**: tracks repositories by immutable `remote_id` in `registry/<host>.json`, preserving local paths and sync policies across upstream renames and flagging deleted upstream repositories (`removed_upstream`).
 - **Safe parallel synchronization**: wraps system `git` via `ThreadPoolExecutor`, leveraging native SSH keys, credential helpers, and proxy settings. Skips `git pull --ff-only` automatically when local uncommitted changes are detected (`dirty_skipped`).
 - **Flexible sync policies**: per-repository control via `sync`, `mirror` (`--mirror` / `remote update --prune`), and `ignore`.
-- **Extensible provider architecture**: clean `GitProvider` protocol (`src/gitfleet/providers/`) ready for GitHub (implemented) as well as GitLab, Gitea, and Forgejo.
+- **Multi-provider architecture**: clean `GitProvider` protocol (`src/gitfleet/providers/`) supporting GitHub, GitLab, Gitea, and Forgejo (including self-hosted instances).
 
 ## Requirements
 
@@ -57,17 +57,19 @@ include_archived = false
 include_forks = false
 ```
 
-Export your personal access token before syncing private repositories or authenticated user endpoints:
+Export the personal access token matching each configured `token_env` (`GITHUB_TOKEN`, `GITLAB_TOKEN`, `GITEA_TOKEN`, or `FORGEJO_TOKEN`) before syncing private repositories or authenticated user endpoints:
 
 ```bash
 # Linux
 export GITHUB_TOKEN="ghp_your_token_here"
+export GITLAB_TOKEN="glpat-your_token_here"
 
 # Windows PowerShell
 $env:GITHUB_TOKEN = "ghp_your_token_here"
+$env:GITLAB_TOKEN = "glpat-your_token_here"
 ```
 
-If `owner` is set on a GitHub host entry, public repositories for that user or organization can also be harvested without a token.
+If `owner` is set on a host entry, public repositories for that user, organization, or GitLab group/subgroup (`group/subgroup`) can also be harvested without a token.
 
 ## CLI Usage
 

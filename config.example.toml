@@ -18,8 +18,6 @@
 #git_timeout = 900
 
 [[hosts]]
-
-[[hosts]]
 host = "github.com"
 provider = "github"
 transport = "ssh"
@@ -31,17 +29,31 @@ include_forks = false
 # of the authenticated user
 #owner = "octocat"
 
-# Example: self-hosted GitLab or GitLab.com
+# Example: GitLab.com or self-hosted GitLab
 #[[hosts]]
 #host = "gitlab.com"
 #provider = "gitlab"
-#transport = "https"
+#transport = "ssh"
 #token_env = "GITLAB_TOKEN"
 #api_url = "https://gitlab.com/api/v4"
 #include_archived = false
 #include_forks = false
+# Optional: user, group, or nested subgroup path (includes subgroups)
+#owner = "group/subgroup"
 
-# Example: self-hosted Forgejo / Gitea instance
+# Example: GitLab.com or self-hosted GitLab
+#[[hosts]]
+#host = "gitlab.com"
+#provider = "gitlab"
+#transport = "ssh"
+#token_env = "GITLAB_TOKEN"
+#api_url = "https://gitlab.com/api/v4"
+#include_archived = false
+#include_forks = false
+# Optional: user, group, or nested subgroup path (includes subgroups)
+#owner = "group/subgroup"
+
+# Example: Codeberg or self-hosted Forgejo instance
 #[[hosts]]
 #host = "codeberg.org"
 #provider = "forgejo"
@@ -50,3 +62,4 @@ include_forks = false
 #api_url = "https://codeberg.org/api/v1"
 #include_archived = false
 #include_forks = false
+#owner = "your-username"
