@@ -9,18 +9,17 @@
     "*.mk": "makefile",
     "Makefile*": "makefile"
   },
-
   "editor.tabSize": 4,
   "editor.insertSpaces": true,
   "editor.detectIndentation": false,
   "editor.renderWhitespace": "boundary",
   "editor.renderControlCharacters": true,
-  "editor.unicodeHighlight.nonBasicASCII": "inUntrustedWorkspace",
+  "editor.unicodeHighlight.nonBasicASCII": true,
   "editor.unicodeHighlight.invisibleCharacters": true,
   "editor.unicodeHighlight.ambiguousCharacters": true,
-
   "flake8.enabled": false,
-
+  "ruff.configurationPreference": "filesystemFirst",
+  "python.terminal.activateEnvironment": true,
   "[python]": {
     "editor.defaultFormatter": "charliermarsh.ruff",
     "editor.tabSize": 4,
@@ -28,7 +27,7 @@
     "editor.codeActionsOnSave": {
       "source.fixAll.ruff": "explicit",
       "source.organizeImports.ruff": "explicit"
-    },
+    }
   },
   "[makefile]": {
     "editor.insertSpaces": false,
@@ -37,7 +36,8 @@
   },
   "[markdown]": {
     "editor.tabSize": 4,
-    "files.trimTrailingWhitespace": false
+    "files.trimTrailingWhitespace": false,
+    "editor.unicodeHighlight.nonBasicASCII": false
   },
   "[yaml]": {
     "editor.tabSize": 2
@@ -51,10 +51,6 @@
   "[toml]": {
     "editor.tabSize": 2
   },
-
-  "python.defaultInterpreterPath": "${workspaceFolder}/.venv",
-  "python.terminal.activateEnvironment": true,
-
   "files.exclude": {
     "**/__pycache__": true,
     "**/*.egg-info": true,
@@ -62,8 +58,9 @@
     "**/.ruff_cache": true
   },
   "search.exclude": {
+    "**/.git": true,
     "**/.venv": true,
-    "**/.private": true,
+    "**/.zed": true,
     "**/uv.lock": true
   }
 }

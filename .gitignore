@@ -1,18 +1,75 @@
-# Python-generated files
+# Byte-compiled / optimized / DLL files
 __pycache__/
-*.py[oc]
-build/
-dist/
+*.py[codz]
+*$py.class
+
+# Distribution / packaging
+.Python
+/build/
+develop-eggs/
+/dist/
+downloads/
+eggs/
+.eggs/
+/lib/
+/lib64/
+parts/
+sdist/
+var/
 wheels/
-*.egg-info
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
 
-# Virtual environments
-.venv
+# Unit test / coverage reports
+htmlcov/
+.tox/
+.nox/
+.coverage
+.coverage.*
+.cache
+nosetests.xml
+coverage.xml
+*.cover
+*.py,cover
+.hypothesis/
+.pytest_cache/
+cover/
 
-# Private notes, ADRs, and local configs
-.private/
-config.local.toml
+# Linters & type checkers
+.ruff_cache/
+.mypy_cache/
+.pytype/
 
-# Local machine-specific overrides and scratch buffers
+# Virtual environments & direnv
+.venv/
+venv/
+ENV/
+env/
+.direnv/
+.envrc
+.env
+.env.*
+!.env.example
+
+# Editors (Zed & machine-specific VS Code overrides)
+.zed/
+.vscode/*.local.json
+
+# OS-generated files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Runtime logs & process locks (keep uv.lock tracked)
+*.log
+*.lock
+!uv.lock
+
+# Local machine-specific overrides, configs, and scratch buffers
 .local/
 local.mk
+config.local.toml
+gitfleet.local.toml
+ty.local.toml
