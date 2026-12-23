@@ -1,6 +1,6 @@
 [project]
 name = "gitfleet"
-version = "0.2.0"
+version = "0.3.0"
 description = "Extensible multi-host Git repository harvester and state registry"
 readme = "README.md"
 license = "MIT"
