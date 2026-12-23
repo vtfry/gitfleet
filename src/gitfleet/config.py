@@ -6,11 +6,14 @@ import math
 import os
 import sys
 import tomllib
+from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
 from gitfleet.models import (
     DEFAULT_GIT_TIMEOUT,
+    DEFAULT_WORKERS,
     VALID_TRANSPORTS,
     AppConfig,
     HostConfig,
@@ -19,9 +22,22 @@ from gitfleet.models import (
 
 __all__ = (
     "DEFAULT_API_URLS",
+    "DEFAULT_CONFIG_CANDIDATES",
     "DEFAULT_TOKEN_ENVS",
+    "CliOverrides",
     "ConfigError",
+    "discover_config_path",
     "load_config",
+    "resolve_runtime_config",
+)
+
+DEFAULT_CONFIG_CANDIDATES: Final[tuple[str, ...]] = (
+    ".local/gitfleet.toml",
+    ".local/config.toml",
+    "gitfleet.local.toml",
+    "config.local.toml",
+    "gitfleet.toml",
+    "config.toml",
 )
 
 DEFAULT_API_URLS: Final[dict[str, str]] = {
@@ -37,6 +53,24 @@ DEFAULT_TOKEN_ENVS: Final[dict[str, str]] = {
     "gitea": "GITEA_TOKEN",
     "forgejo": "FORGEJO_TOKEN",
 }
+
+_TRUTHY_ENV: Final[frozenset[str]] = frozenset({"1", "true", "yes", "on"})
+_FALSY_ENV: Final[frozenset[str]] = frozenset({"0", "false", "no", "off"})
+
+
+@dataclass(frozen=True, slots=True)
+class CliOverrides:
+    """Optional configuration overrides supplied via CLI flags."""
+
+    config: Path | None = None
+    target_root: Path | None = None
+    registry_dir: Path | None = None
+    git_timeout: float | None = None
+    workers: int | None = None
+    host: str | None = None
+    verbose: bool | None = None
+    include_archived: bool | None = None
+    include_forks: bool | None = None
 
 
 class ConfigError(ValueError):
@@ -83,6 +117,69 @@ def _parse_non_negative_float(value: Any, field_name: str, context: str) -> floa
     if not math.isfinite(result) or result < 0:
         raise ConfigError(f"{context}: '{field_name}' must be a finite number >= 0")
     return result
+
+
+def _parse_positive_int(value: Any, field_name: str, context: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ConfigError(f"{context}: '{field_name}' must be a positive integer >= 1")
+    return value
+
+
+def _parse_env_bool(raw: str, var_name: str) -> bool:
+    normalized = raw.strip().lower()
+    if normalized in _TRUTHY_ENV:
+        return True
+    if normalized in _FALSY_ENV:
+        return False
+    raise ConfigError(f"Environment variable {var_name} must be a boolean (got {raw!r})")
+
+
+def _parse_env_float(raw: str, var_name: str) -> float:
+    try:
+        parsed = float(raw.strip())
+    except ValueError as exc:
+        raise ConfigError(
+            f"Environment variable {var_name} must be a non-negative number (got {raw!r})"
+        ) from exc
+    return _parse_non_negative_float(parsed, var_name, "env")
+
+
+def _parse_env_int(raw: str, var_name: str) -> int:
+    try:
+        parsed = int(raw.strip())
+    except ValueError as exc:
+        raise ConfigError(
+            f"Environment variable {var_name} must be a positive integer >= 1 (got {raw!r})"
+        ) from exc
+    return _parse_positive_int(parsed, var_name, "env")
+
+
+def discover_config_path(
+    explicit_path: Path | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+    cwd: Path | None = None,
+) -> Path:
+    """Resolve configuration file path using CLI > ENV > local auto-discovery order."""
+    env_map = os.environ if env is None else env
+    work_dir = Path.cwd() if cwd is None else cwd
+
+    if explicit_path is not None:
+        return _resolve_path(str(explicit_path), work_dir)
+
+    raw_env_cfg = env_map.get("GITFLEET_CONFIG", "").strip()
+    if raw_env_cfg:
+        return _resolve_path(raw_env_cfg, work_dir)
+
+    checked: list[Path] = []
+    for rel_candidate in DEFAULT_CONFIG_CANDIDATES:
+        candidate = (work_dir / rel_candidate).resolve()
+        checked.append(candidate)
+        if candidate.is_file():
+            return candidate
+
+    searched_list = ", ".join(DEFAULT_CONFIG_CANDIDATES)
+    raise ConfigError(f"No configuration file found in {work_dir} (searched: {searched_list})")
 
 
 def _parse_host(raw_host: Any, index: int) -> HostConfig:
@@ -154,7 +251,9 @@ def load_config(config_path: Path) -> AppConfig:
     if not isinstance(data, dict):
         raise ConfigError(f"Root of {resolved_cfg} must be a TOML table")
 
-    base_dir = resolved_cfg.parent
+    base_dir = (
+        resolved_cfg.parent.parent if resolved_cfg.parent.name == ".local" else resolved_cfg.parent
+    )
 
     raw_target = data.get("target_root")
     if raw_target is None:
@@ -176,6 +275,12 @@ def load_config(config_path: Path) -> AppConfig:
     else:
         git_timeout = _parse_non_negative_float(raw_timeout, "git_timeout", "root")
 
+    raw_workers = data.get("workers")
+    if raw_workers is None:
+        workers = DEFAULT_WORKERS
+    else:
+        workers = _parse_positive_int(raw_workers, "workers", "root")
+
     raw_hosts = data.get("hosts", [])
     if not isinstance(raw_hosts, list):
         raise ConfigError("root: 'hosts' must be an array of tables ([[hosts]])")
@@ -194,4 +299,89 @@ def load_config(config_path: Path) -> AppConfig:
         registry_dir=registry_dir,
         hosts=hosts,
         git_timeout=git_timeout,
+        workers=workers,
+        config_path=resolved_cfg,
+    )
+
+
+def resolve_runtime_config(
+    cli: CliOverrides | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+    cwd: Path | None = None,
+) -> AppConfig:
+    """Build final AppConfig merging CLI > ENV > TOML > Defaults layers."""
+    env_map = os.environ if env is None else env
+    work_dir = Path.cwd() if cwd is None else cwd
+    overrides = CliOverrides() if cli is None else cli
+
+    cfg_path = discover_config_path(overrides.config, env=env_map, cwd=work_dir)
+    base_cfg = load_config(cfg_path)
+
+    target_root = base_cfg.target_root
+    registry_dir = base_cfg.registry_dir
+    git_timeout = base_cfg.git_timeout
+    workers = base_cfg.workers
+    host_filter = base_cfg.host_filter
+    verbose = base_cfg.verbose
+    include_archived = base_cfg.include_archived
+    include_forks = base_cfg.include_forks
+
+    # Layer 2: Environment variables (GITFLEET_*)
+    if raw_env := env_map.get("GITFLEET_TARGET_ROOT", "").strip():
+        target_root = _resolve_path(raw_env, work_dir)
+
+    if raw_env := env_map.get("GITFLEET_REGISTRY_DIR", "").strip():
+        registry_dir = _resolve_path(raw_env, work_dir)
+
+    raw_timeout = env_map.get("GITFLEET_GIT_TIMEOUT", "").strip()
+    if not raw_timeout:
+        raw_timeout = env_map.get("GITFLEET_TIMEOUT", "").strip()
+    if raw_timeout:
+        git_timeout = _parse_env_float(raw_timeout, "GITFLEET_GIT_TIMEOUT")
+
+    if raw_env := env_map.get("GITFLEET_WORKERS", "").strip():
+        workers = _parse_env_int(raw_env, "GITFLEET_WORKERS")
+
+    if raw_env := env_map.get("GITFLEET_HOST", "").strip():
+        host_filter = raw_env
+
+    if raw_env := env_map.get("GITFLEET_VERBOSE", "").strip():
+        verbose = _parse_env_bool(raw_env, "GITFLEET_VERBOSE")
+
+    if raw_env := env_map.get("GITFLEET_INCLUDE_ARCHIVED", "").strip():
+        include_archived = _parse_env_bool(raw_env, "GITFLEET_INCLUDE_ARCHIVED")
+
+    if raw_env := env_map.get("GITFLEET_INCLUDE_FORKS", "").strip():
+        include_forks = _parse_env_bool(raw_env, "GITFLEET_INCLUDE_FORKS")
+
+    # Layer 3: Explicit CLI flags
+    if overrides.target_root is not None:
+        target_root = _resolve_path(str(overrides.target_root), work_dir)
+    if overrides.registry_dir is not None:
+        registry_dir = _resolve_path(str(overrides.registry_dir), work_dir)
+    if overrides.git_timeout is not None:
+        git_timeout = _parse_non_negative_float(overrides.git_timeout, "--timeout", "cli")
+    if overrides.workers is not None:
+        workers = _parse_positive_int(overrides.workers, "--workers", "cli")
+    if overrides.host is not None:
+        host_filter = overrides.host
+    if overrides.verbose is not None:
+        verbose = overrides.verbose
+    if overrides.include_archived is not None:
+        include_archived = overrides.include_archived
+    if overrides.include_forks is not None:
+        include_forks = overrides.include_forks
+
+    return AppConfig(
+        target_root=target_root,
+        registry_dir=registry_dir,
+        hosts=base_cfg.hosts,
+        git_timeout=git_timeout,
+        workers=workers,
+        host_filter=host_filter,
+        verbose=verbose,
+        include_archived=include_archived,
+        include_forks=include_forks,
+        config_path=base_cfg.config_path,
     )

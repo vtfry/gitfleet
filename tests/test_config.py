@@ -6,7 +6,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from gitfleet.config import ConfigError, load_config
+from gitfleet.config import (
+    DEFAULT_CONFIG_CANDIDATES,
+    CliOverrides,
+    ConfigError,
+    discover_config_path,
+    load_config,
+    resolve_runtime_config,
+)
 
 
 class ConfigLoaderTests(unittest.TestCase):
@@ -136,6 +143,104 @@ class ConfigLoaderTests(unittest.TestCase):
             )
             with self.assertRaises(ConfigError):
                 load_config(bad_cfg)
+
+
+class LayeredConfigTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp_dir = Path(self._tmp.name)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _write_rel(self, rel_path: str, content: str) -> Path:
+        target = self.tmp_dir / rel_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8", newline="\n")
+        return target
+
+    def test_autodiscovery_precedence_order(self) -> None:
+        minimal_toml = '[[hosts]]\nhost = "github.com"\n'
+        for rel_path in reversed(DEFAULT_CONFIG_CANDIDATES):
+            created = self._write_rel(rel_path, minimal_toml)
+            found = discover_config_path(env={}, cwd=self.tmp_dir)
+            self.assertEqual(found, created.resolve())
+
+    def test_autodiscovery_raises_when_no_candidates_exist(self) -> None:
+        with self.assertRaises(ConfigError) as ctx:
+            discover_config_path(env={}, cwd=self.tmp_dir)
+        self.assertIn(".local/gitfleet.toml", str(ctx.exception))
+
+    def test_local_dir_config_resolves_relative_paths_from_project_root(self) -> None:
+        cfg_path = self._write_rel(
+            ".local/gitfleet.toml",
+            """
+            target_root = "./repos"
+            registry_dir = "./repos/_meta/registry"
+
+            [[hosts]]
+            host = "github.com"
+            """,
+        )
+        cfg = load_config(cfg_path)
+        self.assertEqual(cfg.target_root, (self.tmp_dir / "repos").resolve())
+        self.assertEqual(
+            cfg.registry_dir, (self.tmp_dir / "repos" / "_meta" / "registry").resolve()
+        )
+
+    def test_layered_precedence_cli_over_env_over_toml_over_defaults(self) -> None:
+        self._write_rel(
+            ".local/gitfleet.toml",
+            """
+            target_root = "./toml-repos"
+            registry_dir = "./toml-reg"
+            git_timeout = 300
+            workers = 2
+
+            [[hosts]]
+            host = "github.com"
+            """,
+        )
+
+        env = {
+            "GITFLEET_TARGET_ROOT": "./env-repos",
+            "GITFLEET_GIT_TIMEOUT": "600",
+            "GITFLEET_WORKERS": "5",
+            "GITFLEET_HOST": "github.com",
+            "GITFLEET_VERBOSE": "true",
+            "GITFLEET_INCLUDE_ARCHIVED": "1",
+            "GITFLEET_INCLUDE_FORKS": "yes",
+        }
+        cli = CliOverrides(
+            git_timeout=120.0,
+            workers=8,
+            verbose=False,
+        )
+
+        resolved = resolve_runtime_config(cli, env=env, cwd=self.tmp_dir)
+        self.assertEqual(resolved.target_root, (self.tmp_dir / "env-repos").resolve())
+        self.assertEqual(resolved.registry_dir, (self.tmp_dir / "toml-reg").resolve())
+        self.assertEqual(resolved.git_timeout, 120.0)
+        self.assertEqual(resolved.workers, 8)
+        self.assertEqual(resolved.host_filter, "github.com")
+        self.assertFalse(resolved.verbose)
+        self.assertTrue(resolved.include_archived)
+        self.assertTrue(resolved.include_forks)
+
+    def test_invalid_env_values_raise_config_error(self) -> None:
+        self._write_rel(
+            "config.toml",
+            '[[hosts]]\nhost = "github.com"\n',
+        )
+
+        for bad_env in (
+            {"GITFLEET_WORKERS": "0"},
+            {"GITFLEET_WORKERS": "many"},
+            {"GITFLEET_GIT_TIMEOUT": "-10"},
+            {"GITFLEET_VERBOSE": "maybe"},
+        ):
+            with self.assertRaises(ConfigError):
+                resolve_runtime_config(env=bad_env, cwd=self.tmp_dir)
 
 
 if __name__ == "__main__":

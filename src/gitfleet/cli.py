@@ -21,6 +21,16 @@ def _parse_cli_timeout(raw: str) -> float:
     return value
 
 
+def _parse_cli_workers(raw: str) -> int:
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"invalid workers value: {raw!r}") from exc
+    if value < 1:
+        raise argparse.ArgumentTypeError("workers must be a positive integer >= 1")
+    return value
+
+
 def _build_common_parser() -> argparse.ArgumentParser:
     """Construct shared options accepted both before and after a subcommand."""
     common = argparse.ArgumentParser(add_help=False)
@@ -29,7 +39,7 @@ def _build_common_parser() -> argparse.ArgumentParser:
         "--config",
         type=Path,
         default=argparse.SUPPRESS,
-        help="Path to TOML configuration file (default: config.toml)",
+        help="Path to TOML config file (overrides GITFLEET_CONFIG and auto-discovery)",
     )
     common.add_argument(
         "-v",
@@ -85,15 +95,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sync_p.add_argument(
         "--workers",
-        type=int,
-        default=4,
-        help="Concurrent git worker threads (default: 4)",
+        type=_parse_cli_workers,
+        default=None,
+        help="Concurrent git worker threads (overrides env/config; default: 4)",
     )
     sync_p.add_argument(
         "--timeout",
         type=_parse_cli_timeout,
         default=None,
-        help="Per-command git timeout in seconds; 0 disables hard timeout (overrides config)",
+        help="Per-command git timeout in seconds; 0 disables hard timeout (overrides env/config)",
     )
     sync_p.add_argument(
         "--dry-run",
@@ -108,12 +118,14 @@ def build_parser() -> argparse.ArgumentParser:
     sync_p.add_argument(
         "--include-archived",
         action="store_true",
-        help="Override config to include archived repositories",
+        default=None,
+        help="Override env/config to include archived repositories",
     )
     sync_p.add_argument(
         "--include-forks",
         action="store_true",
-        help="Override config to include forked repositories",
+        default=None,
+        help="Override env/config to include forked repositories",
     )
 
     # --- list ---
@@ -180,19 +192,34 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _resolve_cli_config(args: argparse.Namespace):
+    from gitfleet.config import CliOverrides, resolve_runtime_config
+
+    overrides = CliOverrides(
+        config=args.config,
+        git_timeout=getattr(args, "timeout", None),
+        workers=getattr(args, "workers", None),
+        host=args.host,
+        verbose=args.verbose,
+        include_archived=getattr(args, "include_archived", None),
+        include_forks=getattr(args, "include_forks", None),
+    )
+    return resolve_runtime_config(overrides)
+
+
 def cmd_sync(args: argparse.Namespace) -> int:
     """Handle 'gitfleet sync' subcommand."""
-
-    from gitfleet.config import load_config
     from gitfleet.providers import create_provider
     from gitfleet.registry import HostRegistry
     from gitfleet.sync import sync_host_repos
 
-    cfg = load_config(args.config)
-    effective_timeout = cfg.git_timeout if args.timeout is None else args.timeout
-    hosts = [h for h in cfg.hosts if not args.host or h.host == args.host]
+    cfg = _resolve_cli_config(args)
+    hosts = [h for h in cfg.hosts if not cfg.host_filter or h.host == cfg.host_filter]
     if not hosts:
-        print(f"Error: no matching host configuration found for {args.host!r}", file=sys.stderr)
+        print(
+            f"Error: no matching host configuration found for {cfg.host_filter!r}",
+            file=sys.stderr,
+        )
         return 2
 
     exit_code = 0
@@ -217,13 +244,13 @@ def cmd_sync(args: argparse.Namespace) -> int:
                     registry=registry,
                     root_dir=cfg.target_root,
                     host_cfg=host_cfg,
-                    workers=args.workers,
+                    workers=cfg.workers,
                     dry_run=args.dry_run,
-                    include_archived=args.include_archived or host_cfg.include_archived,
-                    include_forks=args.include_forks or host_cfg.include_forks,
-                    verbose=args.verbose,
+                    include_archived=cfg.include_archived or host_cfg.include_archived,
+                    include_forks=cfg.include_forks or host_cfg.include_forks,
+                    verbose=cfg.verbose,
                     repo_filter=args.repo,
-                    git_timeout=effective_timeout,
+                    git_timeout=cfg.git_timeout,
                 )
 
                 if has_errors:
@@ -241,11 +268,10 @@ def cmd_sync(args: argparse.Namespace) -> int:
 
 def cmd_list(args: argparse.Namespace) -> int:
     """Handle 'gitfleet list' subcommand."""
-    from gitfleet.config import load_config
     from gitfleet.registry import load_all_registries, render_repo_list
 
-    cfg = load_config(args.config)
-    registries = load_all_registries(cfg.registry_dir, host_filter=args.host)
+    cfg = _resolve_cli_config(args)
+    registries = load_all_registries(cfg.registry_dir, host_filter=cfg.host_filter)
     render_repo_list(
         registries=registries,
         visibility=args.visibility,
@@ -259,15 +285,14 @@ def cmd_list(args: argparse.Namespace) -> int:
 
 def cmd_policy(args: argparse.Namespace) -> int:
     """Handle 'gitfleet policy' subcommand."""
-    from gitfleet.config import load_config
     from gitfleet.registry import set_repo_policy
 
-    cfg = load_config(args.config)
+    cfg = _resolve_cli_config(args)
     updated = set_repo_policy(
         registry_dir=cfg.registry_dir,
         target=args.target,
         policy=args.value,
-        host_filter=args.host,
+        host_filter=cfg.host_filter,
     )
     if not updated:
         print(f"Error: repository {args.target!r} not found in registries.", file=sys.stderr)
@@ -278,21 +303,20 @@ def cmd_policy(args: argparse.Namespace) -> int:
 
 def cmd_status(args: argparse.Namespace) -> int:
     """Handle 'gitfleet status' subcommand."""
-    from gitfleet.config import load_config
     from gitfleet.registry import load_all_registries, render_status_summary
 
-    cfg = load_config(args.config)
-    registries = load_all_registries(cfg.registry_dir, host_filter=args.host)
+    cfg = _resolve_cli_config(args)
+    registries = load_all_registries(cfg.registry_dir, host_filter=cfg.host_filter)
     render_status_summary(registries)
     return 0
 
 
 def _apply_shared_defaults(args: argparse.Namespace) -> argparse.Namespace:
-    """Populate default values for shared options suppressed during subparser routing."""
+    """Populate unset shared options as None so ENV/TOML layers can apply."""
     if not hasattr(args, "config"):
-        args.config = Path("config.toml")
+        args.config = None
     if not hasattr(args, "verbose"):
-        args.verbose = False
+        args.verbose = None
     if not hasattr(args, "host"):
         args.host = None
     return args

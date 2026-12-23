@@ -34,11 +34,22 @@ uv run gitfleet --help
 
 ## Configuration
 
-Copy `config.example.toml` to `config.toml` and adjust paths and host entries:
+Copy `config.example.toml` to `.local/gitfleet.toml` (or `config.toml`) and adjust paths and host entries:
 
 ```bash
 cp config.example.toml config.toml
 ```
+
+When `-c`/`--config` and `GITFLEET_CONFIG` are not set, `gitfleet` searches the current working directory in priority order:
+
+1. `.local/gitfleet.toml`
+2. `.local/config.toml`
+3. `gitfleet.local.toml`
+4. `config.local.toml`
+5. `gitfleet.toml`
+6. `config.toml`
+
+Runtime settings resolve with precedence **`CLI > ENV > TOML > Defaults`**. Supported environment overrides: `GITFLEET_CONFIG`, `GITFLEET_TARGET_ROOT`, `GITFLEET_REGISTRY_DIR`, `GITFLEET_GIT_TIMEOUT`, `GITFLEET_WORKERS`, `GITFLEET_HOST`, `GITFLEET_VERBOSE`, `GITFLEET_INCLUDE_ARCHIVED`, and `GITFLEET_INCLUDE_FORKS`.
 
 Example `config.toml`:
 
@@ -46,13 +57,14 @@ Example `config.toml`:
 target_root = "./repos"
 registry_dir = "./registry"
 git_timeout = 900
+workers = 4
 
 [[hosts]]
 host = "github.com"
 provider = "github"
 transport = "ssh"
 token_env = "GITHUB_TOKEN"
-api_url = "https://api.github.com"
+api_url = "https://github.com"
 include_archived = false
 include_forks = false
 ```
@@ -73,7 +85,7 @@ If `owner` is set on a host entry, public repositories for that user, organizati
 
 ## CLI Usage
 
-Shared options `-c`/`--config <path>`, `-v`/`--verbose`, and `--host <host>` can be placed either before or after any subcommand (`sync`, `list`, `policy`, `status`).
+Both `gitfleet` and the short `gf` alias are installed as entrypoints. Shared options `-c`/`--config <path>`, `-v`/`--verbose`, and `--host <host>` can be placed either before or after any subcommand (`sync`, `list`, `policy`, `status`).
 
 ### Synchronize repositories
 
@@ -85,7 +97,7 @@ uv run gitfleet sync
 
 Useful flags for `sync`:
 
-- `--config <path>`: path to configuration file (default: `config.toml`)
+- `--config <path>`: path to configuration file (overrides `GITFLEET_CONFIG` and auto-discovery)
 - `--host <host>`: limit sync to a single configured host
 - `--repo <target>`: synchronize a single repository by `full_name`, `remote_id`, or `local_path`
 - `--workers <n>`: number of parallel git workers

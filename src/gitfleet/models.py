@@ -8,6 +8,7 @@ from typing import Any, Final, Literal
 
 __all__ = (
     "DEFAULT_GIT_TIMEOUT",
+    "DEFAULT_WORKERS",
     "VALID_POLICIES",
     "VALID_STATUSES",
     "VALID_TRANSPORTS",
@@ -33,6 +34,7 @@ SyncStatus = Literal[
 ]
 
 DEFAULT_GIT_TIMEOUT: Final[float] = 900.0
+DEFAULT_WORKERS: Final[int] = 4
 
 VALID_TRANSPORTS: Final[frozenset[str]] = frozenset({"ssh", "https"})
 VALID_POLICIES: Final[frozenset[str]] = frozenset({"sync", "ignore", "mirror"})
@@ -67,6 +69,12 @@ class AppConfig:
     registry_dir: Path
     hosts: list[HostConfig] = field(default_factory=list)
     git_timeout: float = DEFAULT_GIT_TIMEOUT
+    workers: int = DEFAULT_WORKERS
+    host_filter: str | None = None
+    verbose: bool = False
+    include_archived: bool = False
+    include_forks: bool = False
+    config_path: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)

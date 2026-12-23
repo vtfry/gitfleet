@@ -232,12 +232,13 @@ class SyncEngineTests(unittest.TestCase):
                         name="existing",
                         full_name="alice/existing",
                         clone_url_ssh="git@github.com:alice/existing.git",
-                        clone_url_https="https://github.com",
+                        clone_url_https="https://github.com/alice/existing.git",
                     )
                 ]
 
         stderr_buf = io.StringIO()
         with (
+            patch.dict("os.environ", {}, clear=True),
             patch("gitfleet.providers.create_provider", return_value=_StubProvider()),
             patch("sys.stderr", stderr_buf),
         ):
@@ -347,6 +348,7 @@ class SyncEngineTests(unittest.TestCase):
                 return []
 
         with (
+            patch.dict("os.environ", {}, clear=True),
             patch("gitfleet.providers.create_provider", return_value=_StubProvider()),
             patch("gitfleet.sync.sync_host_repos", return_value=False) as mock_sync,
         ):
@@ -376,14 +378,14 @@ class SyncEngineTests(unittest.TestCase):
                         name="first",
                         full_name="alice/first",
                         clone_url_ssh="git@github.com:alice/first.git",
-                        clone_url_https="https://github.com",
+                        clone_url_https="https://github.com/alice/first.git",
                     ),
                     RepoMeta(
                         remote_id="2",
                         name="second",
                         full_name="alice/second",
                         clone_url_ssh="git@github.com:alice/second.git",
-                        clone_url_https="https://github.com",
+                        clone_url_https="https://github.com/alice/second.git",
                     ),
                 ]
 
@@ -399,6 +401,7 @@ class SyncEngineTests(unittest.TestCase):
 
         stderr_buf = io.StringIO()
         with (
+            patch.dict("os.environ", {}, clear=True),
             patch("gitfleet.providers.create_provider", return_value=_StubProvider()),
             patch("gitfleet.sync._run_git", side_effect=fake_run_git),
             patch("sys.stderr", stderr_buf),

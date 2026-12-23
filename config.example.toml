@@ -1,5 +1,16 @@
 # gitfleet configuration example
-# Copy to .local/config.toml or config.local.toml and adjust paths and hosts.
+# Auto-discovery order (when -c/--config and GITFLEET_CONFIG are unset):
+#   1. .local/gitfleet.toml
+#   2. .local/config.toml
+#   3. gitfleet.local.toml
+#   4. config.local.toml
+#   5. gitfleet.toml
+#   6. config.toml
+#
+# Environment overrides (precedence: CLI > ENV > TOML > Defaults):
+#   GITFLEET_CONFIG, GITFLEET_TARGET_ROOT, GITFLEET_REGISTRY_DIR,
+#   GITFLEET_GIT_TIMEOUT, GITFLEET_WORKERS, GITFLEET_HOST,
+#   GITFLEET_VERBOSE, GITFLEET_INCLUDE_ARCHIVED, GITFLEET_INCLUDE_FORKS
 
 # Root directory where repositories will be cloned under:
 # <target_root>/<host>/<owner>/<repo>
@@ -17,6 +28,10 @@
 # Optional: defaults to 900 (15 minutes).
 #git_timeout = 900
 
+# Concurrent git worker threads for 'gitfleet sync'.
+# Optional: defaults to 4.
+#workers = 4
+
 [[hosts]]
 host = "github.com"
 provider = "github"
@@ -28,18 +43,6 @@ include_forks = false
 # Optional: restrict harvesting to a specific user or organization instead
 # of the authenticated user
 #owner = "octocat"
-
-# Example: GitLab.com or self-hosted GitLab
-#[[hosts]]
-#host = "gitlab.com"
-#provider = "gitlab"
-#transport = "ssh"
-#token_env = "GITLAB_TOKEN"
-#api_url = "https://gitlab.com/api/v4"
-#include_archived = false
-#include_forks = false
-# Optional: user, group, or nested subgroup path (includes subgroups)
-#owner = "group/subgroup"
 
 # Example: GitLab.com or self-hosted GitLab
 #[[hosts]]

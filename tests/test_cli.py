@@ -17,8 +17,8 @@ def _parse(argv: list[str]):
 class CliParserTests(unittest.TestCase):
     def test_defaults_when_shared_options_omitted(self) -> None:
         args = _parse(["status"])
-        self.assertEqual(args.config, Path("config.toml"))
-        self.assertFalse(args.verbose)
+        self.assertIsNone(args.config)
+        self.assertIsNone(args.verbose)
         self.assertIsNone(args.host)
 
     def test_shared_options_before_and_after_subcommand(self) -> None:
@@ -88,13 +88,58 @@ class CliParserTests(unittest.TestCase):
         self.assertEqual(status_args.host, "codeberg.org")
         self.assertTrue(status_args.verbose)
 
-    def test_invalid_timeout_raises_system_exit(self) -> None:
+    def test_invalid_timeout_and_workers_raise_system_exit(self) -> None:
         parser = build_parser()
         with patch("sys.stderr", io.StringIO()):
-            with self.assertRaises(SystemExit):
-                parser.parse_args(["sync", "--timeout", "-1"])
-            with self.assertRaises(SystemExit):
-                parser.parse_args(["sync", "--timeout", "nan"])
+            for bad_args in (
+                ["sync", "--timeout", "-1"],
+                ["sync", "--timeout", "nan"],
+                ["sync", "--workers", "0"],
+                ["sync", "--workers", "-2"],
+                ["sync", "--workers", "abc"],
+            ):
+                with self.assertRaises(SystemExit):
+                    parser.parse_args(bad_args)
+
+    def test_cli_config_resolution_uses_autodiscovery_and_env(self) -> None:
+        import os
+        import tempfile
+
+        from gitfleet.cli import _resolve_cli_config
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work_dir = Path(tmp)
+            local_dir = work_dir / ".local"
+            local_dir.mkdir()
+            (local_dir / "gitfleet.toml").write_text(
+                """
+                target_root = "./repos"
+                registry_dir = "./state"
+                workers = 2
+
+                [[hosts]]
+                host = "github.com"
+                """,
+                encoding="utf-8",
+                newline="\n",
+            )
+
+            args = _parse(["sync", "--workers", "6"])
+            with (
+                patch("pathlib.Path.cwd", return_value=work_dir),
+                patch.dict(
+                    os.environ,
+                    {"GITFLEET_HOST": "github.com", "GITFLEET_VERBOSE": "1"},
+                    clear=False,
+                ),
+            ):
+                cfg = _resolve_cli_config(args)
+
+            self.assertEqual(cfg.config_path, (local_dir / "gitfleet.toml").resolve())
+            self.assertEqual(cfg.target_root, (work_dir / "repos").resolve())
+            self.assertEqual(cfg.workers, 6)
+            self.assertEqual(cfg.host_filter, "github.com")
+            self.assertTrue(cfg.verbose)
 
     def test_root_help_includes_examples_epilog(self) -> None:
         parser = build_parser()
