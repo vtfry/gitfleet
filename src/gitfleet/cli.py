@@ -209,8 +209,8 @@ def _resolve_cli_config(args: argparse.Namespace):
 
 def cmd_sync(args: argparse.Namespace) -> int:
     """Handle 'gitfleet sync' subcommand."""
-    from gitfleet.providers import create_provider
-    from gitfleet.registry import HostRegistry
+    from gitfleet.providers import ProviderError, create_provider
+    from gitfleet.registry import HostRegistry, RegistryError
     from gitfleet.sync import sync_host_repos
 
     cfg = _resolve_cli_config(args)
@@ -224,11 +224,19 @@ def cmd_sync(args: argparse.Namespace) -> int:
 
     exit_code = 0
     matched_any_repo = False
+    host_errors: list[tuple[str, str]] = []
+
     for host_cfg in hosts:
-        provider = create_provider(host_cfg)
-        registry = HostRegistry.load(cfg.registry_dir / f"{host_cfg.host}.json", host_cfg)
-        remote_repos = provider.fetch_repos()
-        registry.merge_remote(remote_repos)
+        try:
+            provider = create_provider(host_cfg)
+            registry = HostRegistry.load(cfg.registry_dir / f"{host_cfg.host}.json", host_cfg)
+            remote_repos = provider.fetch_repos()
+            registry.merge_remote(remote_repos)
+        except (ProviderError, RegistryError, OSError) as exc:
+            host_errors.append((host_cfg.host, str(exc)))
+            exit_code = 1
+            print(f"[{host_cfg.host}] host error: {exc}", file=sys.stderr)
+            continue
 
         if args.repo is not None:
             has_target = any(
@@ -255,9 +263,23 @@ def cmd_sync(args: argparse.Namespace) -> int:
 
                 if has_errors:
                     exit_code = 1
+        except (RegistryError, OSError) as exc:
+            host_errors.append((host_cfg.host, str(exc)))
+            exit_code = 1
+            print(f"[{host_cfg.host}] host error: {exc}", file=sys.stderr)
         finally:
             if not args.dry_run:
-                registry.save()
+                try:
+                    registry.save()
+                except (RegistryError, OSError) as exc:
+                    host_errors.append((host_cfg.host, str(exc)))
+                    exit_code = 1
+                    print(f"[{host_cfg.host}] registry save error: {exc}", file=sys.stderr)
+
+    if host_errors:
+        print("Host synchronization failures:", file=sys.stderr)
+        for failed_host, reason in host_errors:
+            print(f"  - {failed_host}: {reason}", file=sys.stderr)
 
     if args.repo is not None and not matched_any_repo:
         print(f"Error: repository {args.repo!r} not found in registries.", file=sys.stderr)

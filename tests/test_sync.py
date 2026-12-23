@@ -417,6 +417,56 @@ class SyncEngineTests(unittest.TestCase):
         self.assertEqual(saved.records["2"].last_sync_status, "error")
         self.assertIsNone(saved.records["2"].last_synced_at)
 
+    def test_host_failure_is_isolated_and_summarized_with_nonzero_exit(self) -> None:
+        from gitfleet.cli import main
+        from gitfleet.models import RepoMeta
+        from gitfleet.providers import ProviderError
+
+        cfg_path = Path(self._tmp.name) / "config.toml"
+        cfg_path.write_text(
+            f'target_root = "{self.root_dir.as_posix()}"\n'
+            f'registry_dir = "{self.reg_path.parent.as_posix()}"\n\n'
+            '[[hosts]]\nhost = "gitlab.com"\n\n'
+            '[[hosts]]\nhost = "github.com"\n',
+            encoding="utf-8",
+            newline="\n",
+        )
+
+        class _BrokenProvider:
+            def fetch_repos(self) -> list[RepoMeta]:
+                raise ProviderError("invalid authentication token")
+
+        class _HealthyProvider:
+            def fetch_repos(self) -> list[RepoMeta]:
+                return [
+                    RepoMeta(
+                        remote_id="42",
+                        name="ok-repo",
+                        full_name="alice/ok-repo",
+                        clone_url_ssh="git@github.com:alice/ok-repo.git",
+                        clone_url_https="https://github.com/alice/ok-repo.git",
+                    )
+                ]
+
+        stderr_buf = io.StringIO()
+        with (
+            patch.dict("os.environ", {}, clear=True),
+            patch(
+                "gitfleet.providers.create_provider",
+                side_effect=[_BrokenProvider(), _HealthyProvider()],
+            ),
+            patch("sys.stderr", stderr_buf),
+        ):
+            code = main(["sync", "-c", str(cfg_path), "--metadata-only"])
+
+        self.assertEqual(code, 1)
+        err_out = stderr_buf.getvalue()
+        self.assertIn("gitlab.com: invalid authentication token", err_out)
+        self.assertIn("Host synchronization failures:", err_out)
+
+        healthy_reg = HostRegistry.load(self.reg_path, self.host_cfg)
+        self.assertIn("42", healthy_reg.records)
+
 
 if __name__ == "__main__":
     unittest.main()
