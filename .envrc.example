@@ -1,0 +1,24 @@
+# Environment template for gitfleet.
+# Linux/macOS (direnv): cp .envrc.example .envrc && direnv allow
+# Windows (PowerShell): export variables via $env:VAR = "value" in your profile or task wrapper
+# Keep real tokens out of version control (.envrc is gitignored).
+
+# --- Provider API tokens ---
+# export GITHUB_TOKEN="ghp_..."
+# export GITLAB_TOKEN="glpat-..."
+# export GITEA_TOKEN="..."
+# export FORGEJO_TOKEN="..."
+
+# --- Configuration & paths ---
+# export GITFLEET_CONFIG=".local/gitfleet.toml"
+# export GITFLEET_TARGET_ROOT="/path/to/repos"
+# export GITFLEET_REGISTRY_DIR="/path/to/repos/_meta/registry"
+# export GITFLEET_LOG_FILE="/path/to/gitfleet.log"
+
+# --- Runtime overrides ---
+# export GITFLEET_HOST="github.com"
+# export GITFLEET_WORKERS="4"
+# export GITFLEET_GIT_TIMEOUT="900"
+# export GITFLEET_VERBOSE="0"
+# export GITFLEET_INCLUDE_ARCHIVED="0"
+# export GITFLEET_INCLUDE_FORKS="0"
