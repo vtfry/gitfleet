@@ -35,7 +35,11 @@ SUPPORTED_PROVIDERS: Final[frozenset[str]] = frozenset(_PROVIDER_REGISTRY)
 
 
 def create_provider(host_cfg: HostConfig) -> GitProvider:
-    """Instantiate a GitProvider implementation matching host_cfg.provider."""
+    """Instantiate a GitProvider implementation matching host_cfg.provider.
+
+    Raises:
+        ProviderError: If host_cfg.provider is not registered in SUPPORTED_PROVIDERS.
+    """
     provider_key = host_cfg.provider.strip().lower()
     factory = _PROVIDER_REGISTRY.get(provider_key)
     if factory is None:

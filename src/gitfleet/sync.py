@@ -192,7 +192,14 @@ def sync_host_repos(
     repo_filter: str | None = None,
     git_timeout: float = DEFAULT_GIT_TIMEOUT,
 ) -> bool:
-    """Synchronize eligible repositories for a host in parallel and update registry records."""
+    """Synchronize eligible repositories for a host in parallel and update registry records.
+
+    Mutates ``registry`` records in place with resulting status and timestamps
+    unless ``dry_run`` is enabled.
+
+    Returns:
+        True if at least one repository failed to synchronize, False otherwise.
+    """
     log = get_logger()
     effective_archived = include_archived or host_cfg.include_archived
     effective_forks = include_forks or host_cfg.include_forks

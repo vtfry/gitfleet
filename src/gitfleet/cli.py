@@ -1,4 +1,4 @@
-"""CLI entrypoint and subcommand routing for gitfleet."""
+"""CLI entrypoint and subcommand routing."""
 
 from __future__ import annotations
 
@@ -458,7 +458,12 @@ def _apply_shared_defaults(args: argparse.Namespace) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """CLI entrypoint registered in pyproject.toml."""
+    """CLI entrypoint registered in pyproject.toml.
+
+    Returns:
+        Exit status code (0 on success, 1 on runtime error, 2 on bad CLI/host
+        arguments, 130 on keyboard interrupt).
+    """
     parser = build_parser()
     args = _apply_shared_defaults(parser.parse_args(argv))
 

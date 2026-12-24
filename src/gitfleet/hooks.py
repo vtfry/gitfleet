@@ -89,7 +89,11 @@ def run_hook(
     verbose: bool = False,
     base_env: Mapping[str, str] | None = None,
 ) -> HookResult:
-    """Execute configured command for ctx.event if present."""
+    """Execute configured command for ctx.event if present.
+
+    Captures execution, timeout, and non-zero exit failures into HookResult
+    (with diagnostics written to stderr) rather than raising exceptions.
+    """
     command = hooks_cfg.post_host if ctx.event == "post_host" else hooks_cfg.post_sync
     if not command:
         return HookResult(event=ctx.event, executed=False, ok=True, detail="not configured")

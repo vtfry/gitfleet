@@ -85,6 +85,7 @@ class GitLabProvider:
     """GitLab REST API v4 provider using Python standard library."""
 
     def __init__(self, host_cfg: HostConfig, timeout: float = _DEFAULT_TIMEOUT) -> None:
+        """Initialize the provider with host configuration and request timeout."""
         self._cfg = host_cfg
         self._timeout = timeout
         self._token = os.environ.get(host_cfg.token_env, "").strip()
@@ -227,7 +228,11 @@ class GitLabProvider:
         return results
 
     def fetch_repos(self) -> list[RepoMeta]:
-        """Fetch all accessible projects from GitLab with pagination."""
+        """Fetch all accessible projects from GitLab with pagination.
+
+        Raises:
+            ProviderError: If configuration is invalid or the API request fails.
+        """
         if self._cfg.owner:
             if "/" in self._cfg.owner:
                 return self._fetch_paginated(owner_kind="groups")

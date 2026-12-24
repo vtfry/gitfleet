@@ -1,4 +1,7 @@
-"""Structured file logging setup."""
+"""Context-managed UTC rotating file logging.
+
+Format: ``YYYY-MM-DDTHH:MM:SSZ | LEVEL   | message`` (UTC ISO-8601).
+"""
 
 from __future__ import annotations
 
@@ -48,7 +51,12 @@ def configure_file_logging(
     max_bytes: int = DEFAULT_LOG_MAX_BYTES,
     backup_count: int = DEFAULT_LOG_BACKUP_COUNT,
 ) -> Generator[logging.Logger]:
-    """Attach a RotatingFileHandler to the gitfleet logger for the duration of a run."""
+    """Configure the gitfleet logger for the duration of a context block.
+
+    Disables the logger without touching the filesystem when ``log_file`` is
+    None; otherwise attaches a UTF-8 ``RotatingFileHandler`` (``DEBUG`` if
+    ``verbose`` else ``INFO``) and closes it deterministically on exit.
+    """
     logger = get_logger()
     for existing in list(logger.handlers):
         logger.removeHandler(existing)

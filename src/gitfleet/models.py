@@ -1,4 +1,4 @@
-"""Domain models and type definitions for gitfleet."""
+"""Domain models and type definitions."""
 
 from __future__ import annotations
 
@@ -56,6 +56,8 @@ VALID_STATUSES: Final[frozenset[str]] = frozenset(
 
 @dataclass(frozen=True, slots=True)
 class HostConfig:
+    """Configuration for a single remote Git host and its provider."""
+
     host: str
     provider: str = "github"
     include_archived: bool = False
@@ -78,6 +80,8 @@ class HooksConfig:
 
 @dataclass(frozen=True, slots=True)
 class AppConfig:
+    """Top-level runtime configuration resolved from TOML and CLI arguments."""
+
     target_root: Path
     registry_dir: Path
     hosts: list[HostConfig] = field(default_factory=list)
@@ -94,6 +98,8 @@ class AppConfig:
 
 @dataclass(frozen=True, slots=True)
 class RepoMeta:
+    """Normalized repository metadata returned by a remote Git provider."""
+
     remote_id: str
     name: str
     full_name: str
@@ -110,6 +116,8 @@ class RepoMeta:
 
 @dataclass(slots=True)
 class RepoRecord:
+    """Persistent registry entry combining remote metadata with local sync state."""
+
     remote_id: str
     name: str
     full_name: str
@@ -135,6 +143,7 @@ class RepoRecord:
         local_path: str,
         sync_policy: SyncPolicy = "sync",
     ) -> RepoRecord:
+        """Create a new registry record from remote repository metadata."""
         return cls(
             remote_id=meta.remote_id,
             name=meta.name,
@@ -153,6 +162,7 @@ class RepoRecord:
         )
 
     def update_from_meta(self, meta: RepoMeta) -> None:
+        """Refresh mutable metadata fields from an upstream RepoMeta snapshot."""
         self.name = meta.name
         self.full_name = meta.full_name
         self.clone_url_ssh = meta.clone_url_ssh
@@ -167,6 +177,7 @@ class RepoRecord:
         self.removed_upstream = False
 
     def to_dict(self) -> dict[str, Any]:
+        """Serialize the record into a JSON-compatible dictionary."""
         return {
             "remote_id": self.remote_id,
             "name": self.name,
@@ -189,6 +200,7 @@ class RepoRecord:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> RepoRecord:
+        """Deserialize a record from a raw JSON dictionary."""
         raw_policy = str(data.get("sync_policy", "sync"))
         policy: SyncPolicy = raw_policy if raw_policy in VALID_POLICIES else "sync"  # type: ignore[assignment]
         raw_status = str(data.get("last_sync_status", "pending"))

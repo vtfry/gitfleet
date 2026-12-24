@@ -55,6 +55,7 @@ class HostRegistry:
         updated_at: str | None = None,
         records: dict[str, RepoRecord] | None = None,
     ) -> None:
+        """Initialize an in-memory registry bound to a target JSON file path."""
         self.path = path
         self.host = host
         self.provider = provider
@@ -63,7 +64,11 @@ class HostRegistry:
 
     @classmethod
     def load(cls, path: Path, host_cfg: HostConfig) -> HostRegistry:
-        """Load a host registry from disk or initialize an empty one if missing."""
+        """Load a host registry from disk or initialize an empty one if missing.
+
+        Raises:
+            RegistryError: If the file cannot be parsed or fails schema validation.
+        """
         if not path.exists():
             return cls(path=path, host=host_cfg.host, provider=host_cfg.provider)
 
@@ -141,7 +146,11 @@ class HostRegistry:
                 record.removed_upstream = True
 
     def save(self) -> None:
-        """Atomically serialize and persist the registry to disk as UTF-8 JSON."""
+        """Atomically serialize and persist the registry to disk as UTF-8 JSON.
+
+        Raises:
+            RegistryError: If creating directories or atomically replacing the file fails.
+        """
         self.updated_at = _utc_now_iso()
         sorted_records = sorted(
             self.records.values(),
@@ -313,7 +322,12 @@ def set_repo_policy(
     policy: str,
     host_filter: str | None,
 ) -> bool:
-    """Update sync_policy for a repository matched by remote_id, full_name, or local_path."""
+    """Update sync_policy for a repository matched by remote_id, full_name, or local_path.
+
+    Raises:
+        RegistryError: If the policy is invalid or the target matches multiple records.
+        LockError: If the registry lock is already held by another process.
+    """
     from gitfleet.lock import DEFAULT_LOCK_FILENAME, ProcessLock
 
     if policy not in VALID_POLICIES:

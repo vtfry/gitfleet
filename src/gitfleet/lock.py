@@ -89,12 +89,17 @@ class ProcessLock:
     """Non-blocking exclusive file lock protecting registry and repository mutations."""
 
     def __init__(self, lock_path: Path) -> None:
+        """Initialize the lock with target lock file path."""
         self.lock_path = lock_path
         self.owner_path = _owner_meta_path(lock_path)
         self._fd: int | None = None
 
     def acquire(self) -> None:
-        """Acquire exclusive lock immediately or raise LockError if already held."""
+        """Acquire exclusive lock immediately.
+
+        Raises:
+            LockError: If the lock file cannot be opened or is already held.
+        """
         if self._fd is not None:
             return
 

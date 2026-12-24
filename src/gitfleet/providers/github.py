@@ -71,6 +71,7 @@ class GitHubProvider:
     """GitHub REST API v3 provider using Python standard library."""
 
     def __init__(self, host_cfg: HostConfig, timeout: float = _DEFAULT_TIMEOUT) -> None:
+        """Initialize the provider with host configuration and request timeout."""
         self._cfg = host_cfg
         self._timeout = timeout
         self._token = os.environ.get(host_cfg.token_env, "").strip()
@@ -159,7 +160,11 @@ class GitHubProvider:
         return items, next_url
 
     def fetch_repos(self) -> list[RepoMeta]:
-        """Fetch all accessible repositories from GitHub with pagination."""
+        """Fetch all accessible repositories from GitHub with pagination.
+
+        Raises:
+            ProviderError: If configuration is invalid or the API request fails.
+        """
         results: list[RepoMeta] = []
         seen_ids: set[str] = set()
         next_url: str | None = self._build_initial_url()

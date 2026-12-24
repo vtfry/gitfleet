@@ -1,4 +1,4 @@
-"""TOML configuration loader and validator for gitfleet."""
+"""TOML configuration loader and validator."""
 
 from __future__ import annotations
 
@@ -163,7 +163,11 @@ def discover_config_path(
     env: Mapping[str, str] | None = None,
     cwd: Path | None = None,
 ) -> Path:
-    """Resolve configuration file path using CLI > ENV > local auto-discovery order."""
+    """Resolve configuration file path using CLI > ENV > local auto-discovery order.
+
+    Raises:
+        ConfigError: If no configuration file can be found in the search paths.
+    """
     env_map = os.environ if env is None else env
     work_dir = Path.cwd() if cwd is None else cwd
 
@@ -280,7 +284,11 @@ def _parse_hooks(raw_hooks: Any) -> HooksConfig:
 
 
 def load_config(config_path: Path) -> AppConfig:
-    """Load, validate, and resolve paths from a TOML configuration file."""
+    """Load, validate, and resolve paths from a TOML configuration file.
+
+    Raises:
+        ConfigError: If the file cannot be read, parsed, or fails validation.
+    """
     resolved_cfg = config_path.expanduser().resolve()
     if not resolved_cfg.is_file():
         raise ConfigError(f"Configuration file not found: {resolved_cfg}")
@@ -365,7 +373,11 @@ def resolve_runtime_config(
     env: Mapping[str, str] | None = None,
     cwd: Path | None = None,
 ) -> AppConfig:
-    """Build final AppConfig merging CLI > ENV > TOML > Defaults layers."""
+    """Build final AppConfig merging CLI > ENV > TOML > Defaults layers.
+
+    Raises:
+        ConfigError: If configuration discovery, loading, or override parsing fails.
+    """
     env_map = os.environ if env is None else env
     work_dir = Path.cwd() if cwd is None else cwd
     overrides = CliOverrides() if cli is None else cli
