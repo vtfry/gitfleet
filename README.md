@@ -65,7 +65,7 @@ host = "github.com"
 provider = "github"
 transport = "ssh"
 token_env = "GITHUB_TOKEN"
-api_url = "https://github.com"
+api_url = "https://api.github.com"
 include_archived = false
 include_forks = false
 ```
