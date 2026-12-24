@@ -5,7 +5,8 @@ Cross-platform (Windows and Linux) CLI utility for harvesting repository metadat
 ## Features
 
 - **Zero runtime dependencies**: built exclusively on the Python 3.13+ standard library (`urllib.request`, `json`, `tomllib`, `subprocess`, `concurrent.futures`).
-- **Atomic per-host registry**: tracks repositories by immutable `remote_id` in `registry/<host>.json`, preserving local paths and sync policies across upstream renames and flagging deleted upstream repositories (`removed_upstream`).
+- **Atomic per-host registry & process lock**: tracks repositories by immutable `remote_id` in `registry/<host>.json` (preserving local paths and policies across renames, flagging `removed_upstream`) and guards concurrent runs via a non-blocking `gitfleet.lock`.
+- **Fault-isolated multi-host sync**: continues syncing healthy hosts when an individual host fails, reporting a consolidated failure summary and non-zero exit code.
 - **Safe parallel synchronization**: wraps system `git` via `ThreadPoolExecutor`, leveraging native SSH keys, credential helpers, and proxy settings. Skips `git pull --ff-only` automatically when local uncommitted changes are detected (`dirty_skipped`).
 - **Flexible sync policies**: per-repository control via `sync`, `mirror` (`--mirror` / `remote update --prune`), and `ignore`.
 - **Multi-provider architecture**: clean `GitProvider` protocol (`src/gitfleet/providers/`) supporting GitHub, GitLab, Gitea, and Forgejo (including self-hosted instances).
@@ -159,6 +160,7 @@ gitfleet/
 |       |-- __init__.py
 |       |-- cli.py
 |       |-- config.py
+|       |-- lock.py
 |       |-- models.py
 |       |-- registry.py
 |       |-- sync.py
@@ -174,6 +176,7 @@ gitfleet/
     |-- test_gitea.py
     |-- test_github.py
     |-- test_gitlab.py
+    |-- test_lock.py
     |-- test_registry.py
     `-- test_sync.py
 ```

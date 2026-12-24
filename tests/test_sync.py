@@ -467,6 +467,30 @@ class SyncEngineTests(unittest.TestCase):
         healthy_reg = HostRegistry.load(self.reg_path, self.host_cfg)
         self.assertIn("42", healthy_reg.records)
 
+    def test_cli_sync_aborts_when_process_lock_is_held(self) -> None:
+        from gitfleet.cli import main
+        from gitfleet.lock import DEFAULT_LOCK_FILENAME, ProcessLock
+
+        cfg_path = Path(self._tmp.name) / "config.toml"
+        cfg_path.write_text(
+            f'target_root = "{self.root_dir.as_posix()}"\n'
+            f'registry_dir = "{self.reg_path.parent.as_posix()}"\n\n'
+            '[[hosts]]\nhost = "github.com"\n',
+            encoding="utf-8",
+            newline="\n",
+        )
+
+        stderr_buf = io.StringIO()
+        with (
+            patch.dict("os.environ", {}, clear=True),
+            ProcessLock(self.reg_path.parent / DEFAULT_LOCK_FILENAME),
+            patch("sys.stderr", stderr_buf),
+        ):
+            code = main(["sync", "-c", str(cfg_path)])
+
+        self.assertEqual(code, 1)
+        self.assertIn("lock is held by another process", stderr_buf.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

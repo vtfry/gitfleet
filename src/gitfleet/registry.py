@@ -292,33 +292,36 @@ def set_repo_policy(
     host_filter: str | None,
 ) -> bool:
     """Update sync_policy for a repository matched by remote_id, full_name, or local_path."""
+    from gitfleet.lock import DEFAULT_LOCK_FILENAME, ProcessLock
+
     if policy not in VALID_POLICIES:
         allowed = ", ".join(sorted(VALID_POLICIES))
         raise RegistryError(f"Invalid policy '{policy}'. Allowed: {allowed}")
 
     typed_policy: SyncPolicy = policy  # type: ignore[assignment]
-    registries = load_all_registries(registry_dir, host_filter=host_filter)
+    with ProcessLock(registry_dir / DEFAULT_LOCK_FILENAME):
+        registries = load_all_registries(registry_dir, host_filter=host_filter)
 
-    matches: list[tuple[HostRegistry, RepoRecord]] = []
-    for reg in registries:
-        for rec in reg.records.values():
-            if target in {rec.remote_id, rec.full_name, rec.local_path}:
-                matches.append((reg, rec))
+        matches: list[tuple[HostRegistry, RepoRecord]] = []
+        for reg in registries:
+            for rec in reg.records.values():
+                if target in {rec.remote_id, rec.full_name, rec.local_path}:
+                    matches.append((reg, rec))
 
-    if not matches:
-        return False
+        if not matches:
+            return False
 
-    if len(matches) > 1:
-        candidates = ", ".join(f"{reg.host}:{rec.full_name}" for reg, rec in matches)
-        raise RegistryError(
-            f"Ambiguous repository target '{target}' matched multiple entries: {candidates}. "
-            "Specify --host or use full_name / remote_id."
-        )
+        if len(matches) > 1:
+            candidates = ", ".join(f"{reg.host}:{rec.full_name}" for reg, rec in matches)
+            raise RegistryError(
+                f"Ambiguous repository target '{target}' matched multiple entries: {candidates}. "
+                "Specify --host or use full_name / remote_id."
+            )
 
-    target_reg, target_rec = matches[0]
-    target_rec.sync_policy = typed_policy
-    target_reg.save()
-    return True
+        target_reg, target_rec = matches[0]
+        target_rec.sync_policy = typed_policy
+        target_reg.save()
+        return True
 
 
 def render_status_summary(registries: list[HostRegistry]) -> None:

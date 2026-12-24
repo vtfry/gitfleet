@@ -65,6 +65,7 @@ desktop.ini
 # Runtime logs & process locks (keep uv.lock tracked)
 *.log
 *.lock
+*.lock.owner.json
 !uv.lock
 
 # Local machine-specific overrides, configs, and scratch buffers

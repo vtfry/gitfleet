@@ -209,6 +209,9 @@ def _resolve_cli_config(args: argparse.Namespace):
 
 def cmd_sync(args: argparse.Namespace) -> int:
     """Handle 'gitfleet sync' subcommand."""
+    from contextlib import nullcontext
+
+    from gitfleet.lock import DEFAULT_LOCK_FILENAME, ProcessLock
     from gitfleet.providers import ProviderError, create_provider
     from gitfleet.registry import HostRegistry, RegistryError
     from gitfleet.sync import sync_host_repos
@@ -222,59 +225,64 @@ def cmd_sync(args: argparse.Namespace) -> int:
         )
         return 2
 
+    lock_ctx = (
+        nullcontext() if args.dry_run else ProcessLock(cfg.registry_dir / DEFAULT_LOCK_FILENAME)
+    )
+
     exit_code = 0
     matched_any_repo = False
     host_errors: list[tuple[str, str]] = []
 
-    for host_cfg in hosts:
-        try:
-            provider = create_provider(host_cfg)
-            registry = HostRegistry.load(cfg.registry_dir / f"{host_cfg.host}.json", host_cfg)
-            remote_repos = provider.fetch_repos()
-            registry.merge_remote(remote_repos)
-        except (ProviderError, RegistryError, OSError) as exc:
-            host_errors.append((host_cfg.host, str(exc)))
-            exit_code = 1
-            print(f"[{host_cfg.host}] host error: {exc}", file=sys.stderr)
-            continue
+    with lock_ctx:
+        for host_cfg in hosts:
+            try:
+                provider = create_provider(host_cfg)
+                registry = HostRegistry.load(cfg.registry_dir / f"{host_cfg.host}.json", host_cfg)
+                remote_repos = provider.fetch_repos()
+                registry.merge_remote(remote_repos)
+            except (ProviderError, RegistryError, OSError) as exc:
+                host_errors.append((host_cfg.host, str(exc)))
+                exit_code = 1
+                print(f"[{host_cfg.host}] host error: {exc}", file=sys.stderr)
+                continue
 
-        if args.repo is not None:
-            has_target = any(
-                args.repo in {rec.remote_id, rec.full_name, rec.local_path}
-                for rec in registry.records.values()
-            )
-            if has_target:
-                matched_any_repo = True
-
-        try:
-            if not args.metadata_only:
-                has_errors = sync_host_repos(
-                    registry=registry,
-                    root_dir=cfg.target_root,
-                    host_cfg=host_cfg,
-                    workers=cfg.workers,
-                    dry_run=args.dry_run,
-                    include_archived=cfg.include_archived or host_cfg.include_archived,
-                    include_forks=cfg.include_forks or host_cfg.include_forks,
-                    verbose=cfg.verbose,
-                    repo_filter=args.repo,
-                    git_timeout=cfg.git_timeout,
+            if args.repo is not None:
+                has_target = any(
+                    args.repo in {rec.remote_id, rec.full_name, rec.local_path}
+                    for rec in registry.records.values()
                 )
+                if has_target:
+                    matched_any_repo = True
 
-                if has_errors:
-                    exit_code = 1
-        except (RegistryError, OSError) as exc:
-            host_errors.append((host_cfg.host, str(exc)))
-            exit_code = 1
-            print(f"[{host_cfg.host}] host error: {exc}", file=sys.stderr)
-        finally:
-            if not args.dry_run:
-                try:
-                    registry.save()
-                except (RegistryError, OSError) as exc:
-                    host_errors.append((host_cfg.host, str(exc)))
-                    exit_code = 1
-                    print(f"[{host_cfg.host}] registry save error: {exc}", file=sys.stderr)
+            try:
+                if not args.metadata_only:
+                    has_errors = sync_host_repos(
+                        registry=registry,
+                        root_dir=cfg.target_root,
+                        host_cfg=host_cfg,
+                        workers=cfg.workers,
+                        dry_run=args.dry_run,
+                        include_archived=cfg.include_archived or host_cfg.include_archived,
+                        include_forks=cfg.include_forks or host_cfg.include_forks,
+                        verbose=cfg.verbose,
+                        repo_filter=args.repo,
+                        git_timeout=cfg.git_timeout,
+                    )
+
+                    if has_errors:
+                        exit_code = 1
+            except (RegistryError, OSError) as exc:
+                host_errors.append((host_cfg.host, str(exc)))
+                exit_code = 1
+                print(f"[{host_cfg.host}] host error: {exc}", file=sys.stderr)
+            finally:
+                if not args.dry_run:
+                    try:
+                        registry.save()
+                    except (RegistryError, OSError) as exc:
+                        host_errors.append((host_cfg.host, str(exc)))
+                        exit_code = 1
+                        print(f"[{host_cfg.host}] registry save error: {exc}", file=sys.stderr)
 
     if host_errors:
         print("Host synchronization failures:", file=sys.stderr)
