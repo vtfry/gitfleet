@@ -76,20 +76,30 @@ class HostRegistry:
         if not isinstance(payload, dict):
             raise RegistryError(f"Invalid registry root object in {path}")
 
-        schema_version = payload.get("schema_version", SCHEMA_VERSION)
-        if schema_version != SCHEMA_VERSION:
+        if "schema_version" not in payload:
+            raise RegistryError(f"Missing required field 'schema_version' in {path}")
+        schema_version = payload["schema_version"]
+        if isinstance(schema_version, bool) or schema_version != SCHEMA_VERSION:
             raise RegistryError(
                 f"Unsupported schema_version {schema_version} in {path} (expected {SCHEMA_VERSION})"
             )
 
-        host = str(payload.get("host") or host_cfg.host)
-        provider = str(payload.get("provider") or host_cfg.provider)
+        raw_host = payload.get("host")
+        if not isinstance(raw_host, str) or not raw_host.strip():
+            raise RegistryError(f"Missing or invalid 'host' field in {path}")
+        host = raw_host.strip()
+
+        raw_provider = payload.get("provider")
+        if not isinstance(raw_provider, str) or not raw_provider.strip():
+            raise RegistryError(f"Missing or invalid 'provider' field in {path}")
+        provider = raw_provider.strip()
+
         raw_updated = payload.get("updated_at")
         updated_at = str(raw_updated) if isinstance(raw_updated, str) and raw_updated else None
 
-        raw_repos = payload.get("repositories", {})
-        if not isinstance(raw_repos, dict):
-            raise RegistryError(f"Invalid 'repositories' mapping in {path}")
+        if "repositories" not in payload or not isinstance(payload["repositories"], dict):
+            raise RegistryError(f"Missing or invalid 'repositories' mapping in {path}")
+        raw_repos = payload["repositories"]
 
         records: dict[str, RepoRecord] = {}
         for key, entry in raw_repos.items():
@@ -99,6 +109,10 @@ class HostRegistry:
                 rec = RepoRecord.from_dict(entry)
             except KeyError as exc:
                 raise RegistryError(f"Missing field {exc} in record '{key}' of {path}") from exc
+            if key != rec.remote_id:
+                raise RegistryError(
+                    f"Record key '{key}' does not match remote_id '{rec.remote_id}' in {path}"
+                )
             records[rec.remote_id] = rec
 
         return cls(
@@ -176,10 +190,18 @@ def load_all_registries(registry_dir: Path, host_filter: str | None) -> list[Hos
 
     registries: list[HostRegistry] = []
     for file_path in sorted(registry_dir.glob("*.json")):
+        if file_path.name.startswith("."):
+            continue
         if host_filter and file_path.stem != host_filter:
             continue
-        stub_cfg = HostConfig(host=file_path.stem)
-        reg = HostRegistry.load(file_path, stub_cfg)
+        try:
+            stub_cfg = HostConfig(host=file_path.stem)
+            reg = HostRegistry.load(file_path, stub_cfg)
+        except RegistryError:
+            # Skip non-registry sidecar JSON files unless explicitly targeted by host_filter
+            if host_filter:
+                raise
+            continue
         if host_filter and reg.host != host_filter and file_path.stem != host_filter:
             continue
         registries.append(reg)

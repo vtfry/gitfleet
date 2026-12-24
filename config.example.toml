@@ -72,3 +72,21 @@ include_forks = false
 #include_archived = false
 #include_forks = false
 #owner = "your-username"
+
+# Optional out-of-process lifecycle hooks executed during 'gitfleet sync'
+# (skipped on --dry-run or --no-hooks). Commands are argument arrays (shell=False)
+# resolved with cwd set to the config base directory (config.parent, or
+# config.parent.parent when loaded from .local/).
+#
+# Environment variables passed to hook processes:
+#   Common: GITFLEET_HOOK_EVENT, GITFLEET_TARGET_ROOT, GITFLEET_REGISTRY_DIR,
+#           GITFLEET_CONFIG_PATH, GITFLEET_METADATA_ONLY,
+#           GITFLEET_HOOK_CHANGED_REPOS, GITFLEET_HOOK_HAS_ERRORS
+#   post_host: GITFLEET_HOOK_HOST, GITFLEET_HOOK_PROVIDER,
+#              GITFLEET_HOOK_REGISTRY_FILE
+#   post_sync: GITFLEET_HOOK_HOSTS, GITFLEET_HOOK_EXIT_CODE
+#[hooks]
+#post_host = ["python", "scripts/on_host_done.py"]
+#post_sync = ["python", "scripts/on_sync_done.py"]
+#timeout = 300
+#fail_on_error = false

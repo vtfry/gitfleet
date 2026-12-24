@@ -133,6 +133,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Override env/config to include forked repositories",
     )
+    sync_p.add_argument(
+        "--no-hooks",
+        action="store_true",
+        help="Skip configured [hooks] post_host and post_sync commands",
+    )
 
     # --- list ---
     list_p = subparsers.add_parser(
@@ -218,6 +223,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
     """Handle 'gitfleet sync' subcommand."""
     from contextlib import nullcontext
 
+    from gitfleet.hooks import HookContext, run_hook
     from gitfleet.lock import DEFAULT_LOCK_FILENAME, ProcessLock
     from gitfleet.log import configure_file_logging
     from gitfleet.providers import ProviderError, create_provider
@@ -225,6 +231,8 @@ def cmd_sync(args: argparse.Namespace) -> int:
     from gitfleet.sync import sync_host_repos
 
     cfg = _resolve_cli_config(args)
+    hooks_enabled = not args.dry_run and not getattr(args, "no_hooks", False)
+
     with configure_file_logging(cfg.log_file, verbose=cfg.verbose) as log:
         log.info(
             "Starting sync (config=%s, target_root=%s, registry_dir=%s, workers=%d, dry_run=%s)",
@@ -248,17 +256,19 @@ def cmd_sync(args: argparse.Namespace) -> int:
         exit_code = 0
         matched_any_repo = False
         host_errors: list[tuple[str, str]] = []
+        total_changed_repos = 0
 
         try:
             with lock_ctx:
                 for host_cfg in hosts:
                     log.info("[%s] Fetching remote metadata", host_cfg.host)
+                    registry_path = cfg.registry_dir / f"{host_cfg.host}.json"
                     try:
                         provider = create_provider(host_cfg)
-                        registry = HostRegistry.load(
-                            cfg.registry_dir / f"{host_cfg.host}.json",
-                            host_cfg,
-                        )
+                        registry = HostRegistry.load(registry_path, host_cfg)
+                        before_synced = {
+                            rid: rec.last_synced_at for rid, rec in registry.records.items()
+                        }
                         remote_repos = provider.fetch_repos()
                         registry.merge_remote(remote_repos)
                         log.info(
@@ -281,9 +291,11 @@ def cmd_sync(args: argparse.Namespace) -> int:
                         if has_target:
                             matched_any_repo = True
 
+                    host_has_errors = False
+                    registry_saved = False
                     try:
                         if not args.metadata_only:
-                            has_errors = sync_host_repos(
+                            host_has_errors = sync_host_repos(
                                 registry=registry,
                                 root_dir=cfg.target_root,
                                 host_cfg=host_cfg,
@@ -296,9 +308,10 @@ def cmd_sync(args: argparse.Namespace) -> int:
                                 git_timeout=cfg.git_timeout,
                             )
 
-                            if has_errors:
+                            if host_has_errors:
                                 exit_code = 1
                     except (RegistryError, OSError) as exc:
+                        host_has_errors = True
                         host_errors.append((host_cfg.host, str(exc)))
                         exit_code = 1
                         log.error("[%s] Host sync error: %s", host_cfg.host, exc)
@@ -307,8 +320,10 @@ def cmd_sync(args: argparse.Namespace) -> int:
                         if not args.dry_run:
                             try:
                                 registry.save()
+                                registry_saved = True
                                 log.debug("[%s] Registry saved", host_cfg.host)
                             except (RegistryError, OSError) as exc:
+                                host_has_errors = True
                                 host_errors.append((host_cfg.host, str(exc)))
                                 exit_code = 1
                                 log.error("[%s] Registry save error: %s", host_cfg.host, exc)
@@ -316,6 +331,34 @@ def cmd_sync(args: argparse.Namespace) -> int:
                                     f"[{host_cfg.host}] registry save error: {exc}",
                                     file=sys.stderr,
                                 )
+
+                    host_changed = sum(
+                        1
+                        for rid, rec in registry.records.items()
+                        if rec.last_sync_status in {"cloned", "updated"}
+                        and rec.last_synced_at != before_synced.get(rid)
+                    )
+                    total_changed_repos += host_changed
+
+                    if hooks_enabled and registry_saved and cfg.hooks.post_host:
+                        hook_res = run_hook(
+                            cfg.hooks,
+                            HookContext(
+                                event="post_host",
+                                target_root=cfg.target_root,
+                                registry_dir=cfg.registry_dir,
+                                config_path=cfg.config_path,
+                                metadata_only=args.metadata_only,
+                                host=host_cfg.host,
+                                provider=host_cfg.provider,
+                                registry_file=registry_path,
+                                changed_repos=host_changed,
+                                has_errors=host_has_errors,
+                            ),
+                            verbose=cfg.verbose,
+                        )
+                        if not hook_res.ok and cfg.hooks.fail_on_error:
+                            exit_code = 1
         except KeyboardInterrupt:
             log.warning("Sync interrupted by user (KeyboardInterrupt)")
             raise
@@ -331,7 +374,26 @@ def cmd_sync(args: argparse.Namespace) -> int:
         if args.repo is not None and not matched_any_repo:
             log.error("Repository %r not found in registries", args.repo)
             print(f"Error: repository {args.repo!r} not found in registries.", file=sys.stderr)
-            return 1
+            exit_code = 1
+
+        if hooks_enabled and cfg.hooks.post_sync:
+            hook_res = run_hook(
+                cfg.hooks,
+                HookContext(
+                    event="post_sync",
+                    target_root=cfg.target_root,
+                    registry_dir=cfg.registry_dir,
+                    config_path=cfg.config_path,
+                    metadata_only=args.metadata_only,
+                    hosts=tuple(h.host for h in hosts),
+                    changed_repos=total_changed_repos,
+                    has_errors=exit_code != 0,
+                    exit_code=exit_code,
+                ),
+                verbose=cfg.verbose,
+            )
+            if not hook_res.ok and cfg.hooks.fail_on_error:
+                exit_code = 1
 
         log.info("Finished sync (exit_code=%d)", exit_code)
         return exit_code

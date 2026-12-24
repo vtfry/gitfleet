@@ -13,9 +13,11 @@ from typing import Any, Final
 
 from gitfleet.models import (
     DEFAULT_GIT_TIMEOUT,
+    DEFAULT_HOOK_TIMEOUT,
     DEFAULT_WORKERS,
     VALID_TRANSPORTS,
     AppConfig,
+    HooksConfig,
     HostConfig,
     TransportType,
 )
@@ -235,6 +237,48 @@ def _parse_host(raw_host: Any, index: int) -> HostConfig:
     )
 
 
+def _parse_hook_command(raw: Any, field_name: str, context: str) -> tuple[str, ...]:
+    if raw is None:
+        return ()
+    if not isinstance(raw, list) or not raw:
+        raise ConfigError(f"{context}: '{field_name}' must be a non-empty list of strings")
+    parts: list[str] = []
+    for idx, item in enumerate(raw):
+        if not isinstance(item, str) or not item.strip():
+            raise ConfigError(f"{context}: '{field_name}[{idx}]' must be a non-empty string")
+        parts.append(item)
+    return tuple(parts)
+
+
+def _parse_hooks(raw_hooks: Any) -> HooksConfig:
+    if raw_hooks is None:
+        return HooksConfig()
+    context = "hooks"
+    if not isinstance(raw_hooks, dict):
+        raise ConfigError(f"{context}: section [hooks] must be a TOML table")
+
+    post_host = _parse_hook_command(raw_hooks.get("post_host"), "post_host", context)
+    post_sync = _parse_hook_command(raw_hooks.get("post_sync"), "post_sync", context)
+
+    raw_timeout = raw_hooks.get("timeout")
+    timeout = (
+        DEFAULT_HOOK_TIMEOUT
+        if raw_timeout is None
+        else _parse_non_negative_float(raw_timeout, "timeout", context)
+    )
+    fail_on_error = _parse_bool(
+        raw_hooks.get("fail_on_error", False),
+        "fail_on_error",
+        context,
+    )
+    return HooksConfig(
+        post_host=post_host,
+        post_sync=post_sync,
+        timeout=timeout,
+        fail_on_error=fail_on_error,
+    )
+
+
 def load_config(config_path: Path) -> AppConfig:
     """Load, validate, and resolve paths from a TOML configuration file."""
     resolved_cfg = config_path.expanduser().resolve()
@@ -301,6 +345,8 @@ def load_config(config_path: Path) -> AppConfig:
         seen_hosts.add(host_cfg.host)
         hosts.append(host_cfg)
 
+    hooks = _parse_hooks(data.get("hooks"))
+
     return AppConfig(
         target_root=target_root,
         registry_dir=registry_dir,
@@ -309,6 +355,7 @@ def load_config(config_path: Path) -> AppConfig:
         workers=workers,
         log_file=log_file,
         config_path=resolved_cfg,
+        hooks=hooks,
     )
 
 
@@ -399,4 +446,5 @@ def resolve_runtime_config(
         include_forks=include_forks,
         log_file=log_file,
         config_path=base_cfg.config_path,
+        hooks=base_cfg.hooks,
     )

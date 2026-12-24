@@ -8,11 +8,13 @@ from typing import Any, Final, Literal
 
 __all__ = (
     "DEFAULT_GIT_TIMEOUT",
+    "DEFAULT_HOOK_TIMEOUT",
     "DEFAULT_WORKERS",
     "VALID_POLICIES",
     "VALID_STATUSES",
     "VALID_TRANSPORTS",
     "AppConfig",
+    "HooksConfig",
     "HostConfig",
     "RepoMeta",
     "RepoRecord",
@@ -34,6 +36,7 @@ SyncStatus = Literal[
 ]
 
 DEFAULT_GIT_TIMEOUT: Final[float] = 900.0
+DEFAULT_HOOK_TIMEOUT: Final[float] = 300.0
 DEFAULT_WORKERS: Final[int] = 4
 
 VALID_TRANSPORTS: Final[frozenset[str]] = frozenset({"ssh", "https"})
@@ -64,6 +67,16 @@ class HostConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class HooksConfig:
+    """Lifecycle hook commands executed after host or session synchronization."""
+
+    post_host: tuple[str, ...] = ()
+    post_sync: tuple[str, ...] = ()
+    timeout: float = DEFAULT_HOOK_TIMEOUT
+    fail_on_error: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class AppConfig:
     target_root: Path
     registry_dir: Path
@@ -76,6 +89,7 @@ class AppConfig:
     include_forks: bool = False
     log_file: Path | None = None
     config_path: Path | None = None
+    hooks: HooksConfig = field(default_factory=HooksConfig)
 
 
 @dataclass(frozen=True, slots=True)

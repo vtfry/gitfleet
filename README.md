@@ -8,6 +8,7 @@ Cross-platform (Windows and Linux) CLI utility for harvesting repository metadat
 - **Atomic per-host registry & process lock**: tracks repositories by immutable `remote_id` in `registry/<host>.json` (preserving local paths and policies across renames, flagging `removed_upstream`) and guards concurrent runs via a non-blocking `gitfleet.lock`.
 - **Fault-isolated multi-host sync**: continues syncing healthy hosts when an individual host fails, reporting a consolidated failure summary and non-zero exit code.
 - **Structured rotating file logs**: optional UTC ISO-8601 file logging (`RotatingFileHandler`) via `log_file`, `GITFLEET_LOG_FILE`, or `--log-file` for unattended cron, systemd, and Task Scheduler runs.
+- **Out-of-process lifecycle hooks**: run external scripts or backup tools after each host (`post_host`) or after the full sync session (`post_sync`) with structured `GITFLEET_HOOK_*` environment variables.
 - **Safe parallel synchronization**: wraps system `git` via `ThreadPoolExecutor`, leveraging native SSH keys, credential helpers, and proxy settings. Skips `git pull --ff-only` automatically when local uncommitted changes are detected (`dirty_skipped`).
 - **Flexible sync policies**: per-repository control via `sync`, `mirror` (`--mirror` / `remote update --prune`), and `ignore`.
 - **Multi-provider architecture**: clean `GitProvider` protocol (`src/gitfleet/providers/`) supporting GitHub, GitLab, Gitea, and Forgejo (including self-hosted instances).
@@ -60,6 +61,7 @@ target_root = "./repos"
 registry_dir = "./registry"
 git_timeout = 900
 workers = 4
+log_file = "./logs/gitfleet.log"
 
 [[hosts]]
 host = "github.com"
@@ -69,6 +71,12 @@ token_env = "GITHUB_TOKEN"
 api_url = "https://api.github.com"
 include_archived = false
 include_forks = false
+
+[hooks]
+post_host = ["python", "scripts/on_host_done.py"]
+post_sync = ["python", "scripts/on_sync_done.py"]
+timeout = 300
+fail_on_error = false
 ```
 
 Export the personal access token matching each configured `token_env` (`GITHUB_TOKEN`, `GITLAB_TOKEN`, `GITEA_TOKEN`, or `FORGEJO_TOKEN`) before syncing private repositories or authenticated user endpoints:
@@ -105,7 +113,8 @@ Useful flags for `sync`:
 - `--workers <n>`: number of parallel git workers
 - `--timeout <seconds>`: per-command git timeout in seconds (`0` disables hard timeout)
 - `--metadata-only`: refresh registries without cloning or updating repositories
-- `--dry-run`: preview actions without executing `git` commands
+- `--dry-run`: preview actions without executing `git` commands or lifecycle hooks
+- `--no-hooks`: skip configured `[hooks]` (`post_host` and `post_sync`) for the current run
 - `--include-archived` / `--include-forks`: override host-level filters for the current run
 - `--verbose`: print detailed per-repository progress
 
@@ -137,6 +146,61 @@ Display aggregated counts per host (`TOTAL`, `SYNC`, `MIRROR`, `IGNORE`, `ARCHIV
 uv run gitfleet status
 ```
 
+## Lifecycle Hooks
+
+Configure external commands under `[hooks]` in TOML using argument arrays (`shell=False`) for cross-platform safety:
+
+- `post_host`: runs after `registry/<host>.json` is saved for a host.
+- `post_sync`: runs once at the end of `gitfleet sync` after releasing the process lock.
+- `timeout`: per-hook timeout in seconds (default `300`, `0` disables timeout).
+- `fail_on_error`: when `true`, a non-zero hook exit code or timeout sets the `gitfleet sync` exit code to `1` (default `false`).
+
+Hook processes run with their working directory set to the config base directory (`config.parent`, or `config.parent.parent` when using `.local/gitfleet.toml`) and receive runtime metadata via environment variables:
+
+- Common: `GITFLEET_HOOK_EVENT` (`post_host` or `post_sync`), `GITFLEET_TARGET_ROOT`, `GITFLEET_REGISTRY_DIR`, `GITFLEET_CONFIG_PATH`, `GITFLEET_METADATA_ONLY`, `GITFLEET_HOOK_CHANGED_REPOS`, `GITFLEET_HOOK_HAS_ERRORS`
+- `post_host` only: `GITFLEET_HOOK_HOST`, `GITFLEET_HOOK_PROVIDER`, `GITFLEET_HOOK_REGISTRY_FILE`
+- `post_sync` only: `GITFLEET_HOOK_HOSTS` (comma-separated), `GITFLEET_HOOK_EXIT_CODE`
+
+## Registry Schema & Consumer Contract
+
+Each host state file at `<registry_dir>/<host>.json` follows `schema_version = 1`:
+
+```json
+{
+  "schema_version": 1,
+  "host": "github.com",
+  "provider": "github",
+  "updated_at": "2026-12-24T12:00:00Z",
+  "repositories": {
+    "123456": {
+      "remote_id": "123456",
+      "name": "repo",
+      "full_name": "owner/repo",
+      "clone_url_ssh": "git@github.com:owner/repo.git",
+      "clone_url_https": "https://github.com/owner/repo.git",
+      "private": false,
+      "archived": false,
+      "fork": false,
+      "disabled": false,
+      "default_branch": "main",
+      "topics": [],
+      "pushed_at": "2026-12-24T11:30:00Z",
+      "local_path": "https://github.com/owner/repo",
+      "sync_policy": "sync",
+      "last_synced_at": "2026-12-24T12:00:00Z",
+      "last_sync_status": "up_to_date",
+      "removed_upstream": false
+    }
+  }
+}
+```
+
+Contract guarantees for external consumers (backup scripts, indexers, dashboards):
+
+- **Single-writer / multi-reader**: only `gitfleet` writes `<host>.json` (under `gitfleet.lock` via atomic `os.replace`). External tools must treat `<host>.json` as read-only.
+- **Sidecar files**: external consumers should store their own state in separate sidecar files (for example `<registry_dir>/<host>.s3.json`); `gitfleet list` and `gitfleet status` automatically ignore non-registry sidecar JSON files.
+- **Compatibility**: adding optional fields to repository records preserves `schema_version = 1`; removing, renaming, or changing field types increments `schema_version`.
+
 ## Development
 
 Common tasks are wrapped in the `Makefile`:
@@ -161,6 +225,7 @@ gitfleet/
 |       |-- __init__.py
 |       |-- cli.py
 |       |-- config.py
+|       |-- hooks.py
 |       |-- lock.py
 |       |-- log.py
 |       |-- models.py
@@ -178,6 +243,7 @@ gitfleet/
     |-- test_gitea.py
     |-- test_github.py
     |-- test_gitlab.py
+    |-- test_hooks.py
     |-- test_lock.py
     |-- test_log.py
     |-- test_registry.py
