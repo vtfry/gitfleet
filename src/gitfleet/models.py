@@ -74,6 +74,7 @@ class AppConfig:
     verbose: bool = False
     include_archived: bool = False
     include_forks: bool = False
+    log_file: Path | None = None
     config_path: Path | None = None
 
 

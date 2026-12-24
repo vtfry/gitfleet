@@ -10,7 +10,8 @@
 # Environment overrides (precedence: CLI > ENV > TOML > Defaults):
 #   GITFLEET_CONFIG, GITFLEET_TARGET_ROOT, GITFLEET_REGISTRY_DIR,
 #   GITFLEET_GIT_TIMEOUT, GITFLEET_WORKERS, GITFLEET_HOST,
-#   GITFLEET_VERBOSE, GITFLEET_INCLUDE_ARCHIVED, GITFLEET_INCLUDE_FORKS
+#   GITFLEET_VERBOSE, GITFLEET_INCLUDE_ARCHIVED, GITFLEET_INCLUDE_FORKS,
+#   GITFLEET_LOG_FILE
 
 # Root directory where repositories will be cloned under:
 # <target_root>/<host>/<owner>/<repo>
@@ -31,6 +32,11 @@
 # Concurrent git worker threads for 'gitfleet sync'.
 # Optional: defaults to 4.
 #workers = 4
+
+# Optional path to rotating UTC log file for unattended sync runs
+# (5 MiB max size, up to 3 rotated backups). Relative paths resolve from the
+# config file directory. Set GITFLEET_LOG_FILE=none to disable via environment.
+#log_file = "~/repos/_meta/gitfleet.log"
 
 [[hosts]]
 host = "github.com"

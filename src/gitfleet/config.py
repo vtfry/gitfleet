@@ -71,6 +71,7 @@ class CliOverrides:
     verbose: bool | None = None
     include_archived: bool | None = None
     include_forks: bool | None = None
+    log_file: Path | None = None
 
 
 class ConfigError(ValueError):
@@ -281,6 +282,12 @@ def load_config(config_path: Path) -> AppConfig:
     else:
         workers = _parse_positive_int(raw_workers, "workers", "root")
 
+    raw_log_file = data.get("log_file")
+    log_file: Path | None = None
+    if raw_log_file is not None:
+        log_str = _parse_str(raw_log_file, "log_file", "root")
+        log_file = _resolve_path(log_str, base_dir)
+
     raw_hosts = data.get("hosts", [])
     if not isinstance(raw_hosts, list):
         raise ConfigError("root: 'hosts' must be an array of tables ([[hosts]])")
@@ -300,6 +307,7 @@ def load_config(config_path: Path) -> AppConfig:
         hosts=hosts,
         git_timeout=git_timeout,
         workers=workers,
+        log_file=log_file,
         config_path=resolved_cfg,
     )
 
@@ -326,6 +334,7 @@ def resolve_runtime_config(
     verbose = base_cfg.verbose
     include_archived = base_cfg.include_archived
     include_forks = base_cfg.include_forks
+    log_file = base_cfg.log_file
 
     # Layer 2: Environment variables (GITFLEET_*)
     if raw_env := env_map.get("GITFLEET_TARGET_ROOT", "").strip():
@@ -355,6 +364,9 @@ def resolve_runtime_config(
     if raw_env := env_map.get("GITFLEET_INCLUDE_FORKS", "").strip():
         include_forks = _parse_env_bool(raw_env, "GITFLEET_INCLUDE_FORKS")
 
+    if raw_env := env_map.get("GITFLEET_LOG_FILE", "").strip():
+        log_file = None if raw_env.lower() in {"none", "off"} else _resolve_path(raw_env, work_dir)
+
     # Layer 3: Explicit CLI flags
     if overrides.target_root is not None:
         target_root = _resolve_path(str(overrides.target_root), work_dir)
@@ -372,6 +384,8 @@ def resolve_runtime_config(
         include_archived = overrides.include_archived
     if overrides.include_forks is not None:
         include_forks = overrides.include_forks
+    if overrides.log_file is not None:
+        log_file = _resolve_path(str(overrides.log_file), work_dir)
 
     return AppConfig(
         target_root=target_root,
@@ -383,5 +397,6 @@ def resolve_runtime_config(
         verbose=verbose,
         include_archived=include_archived,
         include_forks=include_forks,
+        log_file=log_file,
         config_path=base_cfg.config_path,
     )

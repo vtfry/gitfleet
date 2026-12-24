@@ -20,6 +20,7 @@ class CliParserTests(unittest.TestCase):
         self.assertIsNone(args.config)
         self.assertIsNone(args.verbose)
         self.assertIsNone(args.host)
+        self.assertIsNone(args.log_file)
 
     def test_shared_options_before_and_after_subcommand(self) -> None:
         parser = build_parser()
@@ -31,6 +32,8 @@ class CliParserTests(unittest.TestCase):
                 "-v",
                 "--host",
                 "github.com",
+                "--log-file",
+                "logs/gitfleet.log",
                 "sync",
                 "--repo",
                 "alice/app",
@@ -46,6 +49,8 @@ class CliParserTests(unittest.TestCase):
                 "-v",
                 "--host",
                 "github.com",
+                "--log-file",
+                "logs/gitfleet.log",
             ]
         )
         mixed = parser.parse_args(
@@ -58,6 +63,8 @@ class CliParserTests(unittest.TestCase):
                 "-v",
                 "--host",
                 "github.com",
+                "--log-file",
+                "logs/gitfleet.log",
             ]
         )
 
@@ -66,6 +73,7 @@ class CliParserTests(unittest.TestCase):
             self.assertEqual(parsed.config, Path(".local/gitfleet.toml"))
             self.assertTrue(parsed.verbose)
             self.assertEqual(parsed.host, "github.com")
+            self.assertEqual(parsed.log_file, Path("logs/gitfleet.log"))
             self.assertEqual(parsed.repo, "alice/app")
 
     def test_shared_options_work_across_all_subcommands(self) -> None:

@@ -54,6 +54,7 @@ class ConfigLoaderTests(unittest.TestCase):
         self.assertEqual(cfg.target_root, (self.tmp_dir / "repos").resolve())
         self.assertEqual(cfg.registry_dir, (self.tmp_dir / "state" / "registry").resolve())
         self.assertEqual(cfg.git_timeout, 900.0)
+        self.assertIsNone(cfg.log_file)
         self.assertEqual(len(cfg.hosts), 2)
 
         gh = cfg.hosts[0]
@@ -226,6 +227,45 @@ class LayeredConfigTests(unittest.TestCase):
         self.assertFalse(resolved.verbose)
         self.assertTrue(resolved.include_archived)
         self.assertTrue(resolved.include_forks)
+
+    def test_log_file_layered_resolution_and_env_disable(self) -> None:
+        self._write_rel(
+            ".local/gitfleet.toml",
+            """
+            log_file = "./logs/toml.log"
+
+            [[hosts]]
+            host = "github.com"
+            """,
+        )
+
+        from_toml = resolve_runtime_config(env={}, cwd=self.tmp_dir)
+        self.assertEqual(from_toml.log_file, (self.tmp_dir / "logs" / "toml.log").resolve())
+
+        disabled_by_env = resolve_runtime_config(
+            env={"GITFLEET_LOG_FILE": "none"},
+            cwd=self.tmp_dir,
+        )
+        self.assertIsNone(disabled_by_env.log_file)
+
+        overridden_by_env = resolve_runtime_config(
+            env={"GITFLEET_LOG_FILE": "./logs/env.log"},
+            cwd=self.tmp_dir,
+        )
+        self.assertEqual(
+            overridden_by_env.log_file,
+            (self.tmp_dir / "logs" / "env.log").resolve(),
+        )
+
+        overridden_by_cli = resolve_runtime_config(
+            CliOverrides(log_file=Path("./logs/cli.log")),
+            env={"GITFLEET_LOG_FILE": "off"},
+            cwd=self.tmp_dir,
+        )
+        self.assertEqual(
+            overridden_by_cli.log_file,
+            (self.tmp_dir / "logs" / "cli.log").resolve(),
+        )
 
     def test_invalid_env_values_raise_config_error(self) -> None:
         self._write_rel(

@@ -53,6 +53,12 @@ def _build_common_parser() -> argparse.ArgumentParser:
         default=argparse.SUPPRESS,
         help="Restrict operation to a single configured host (e.g. github.com)",
     )
+    common.add_argument(
+        "--log-file",
+        type=Path,
+        default=argparse.SUPPRESS,
+        help="Write structured logs to file (overrides GITFLEET_LOG_FILE and config)",
+    )
     return common
 
 
@@ -203,6 +209,7 @@ def _resolve_cli_config(args: argparse.Namespace):
         verbose=args.verbose,
         include_archived=getattr(args, "include_archived", None),
         include_forks=getattr(args, "include_forks", None),
+        log_file=args.log_file,
     )
     return resolve_runtime_config(overrides)
 
@@ -212,88 +219,122 @@ def cmd_sync(args: argparse.Namespace) -> int:
     from contextlib import nullcontext
 
     from gitfleet.lock import DEFAULT_LOCK_FILENAME, ProcessLock
+    from gitfleet.log import configure_file_logging
     from gitfleet.providers import ProviderError, create_provider
     from gitfleet.registry import HostRegistry, RegistryError
     from gitfleet.sync import sync_host_repos
 
     cfg = _resolve_cli_config(args)
-    hosts = [h for h in cfg.hosts if not cfg.host_filter or h.host == cfg.host_filter]
-    if not hosts:
-        print(
-            f"Error: no matching host configuration found for {cfg.host_filter!r}",
-            file=sys.stderr,
+    with configure_file_logging(cfg.log_file, verbose=cfg.verbose) as log:
+        log.info(
+            "Starting sync (config=%s, target_root=%s, registry_dir=%s, workers=%d, dry_run=%s)",
+            cfg.config_path,
+            cfg.target_root,
+            cfg.registry_dir,
+            cfg.workers,
+            args.dry_run,
         )
-        return 2
+        hosts = [h for h in cfg.hosts if not cfg.host_filter or h.host == cfg.host_filter]
+        if not hosts:
+            msg = f"no matching host configuration found for {cfg.host_filter!r}"
+            log.error("Sync aborted: %s", msg)
+            print(f"Error: {msg}", file=sys.stderr)
+            return 2
 
-    lock_ctx = (
-        nullcontext() if args.dry_run else ProcessLock(cfg.registry_dir / DEFAULT_LOCK_FILENAME)
-    )
+        lock_ctx = (
+            nullcontext() if args.dry_run else ProcessLock(cfg.registry_dir / DEFAULT_LOCK_FILENAME)
+        )
 
-    exit_code = 0
-    matched_any_repo = False
-    host_errors: list[tuple[str, str]] = []
+        exit_code = 0
+        matched_any_repo = False
+        host_errors: list[tuple[str, str]] = []
 
-    with lock_ctx:
-        for host_cfg in hosts:
-            try:
-                provider = create_provider(host_cfg)
-                registry = HostRegistry.load(cfg.registry_dir / f"{host_cfg.host}.json", host_cfg)
-                remote_repos = provider.fetch_repos()
-                registry.merge_remote(remote_repos)
-            except (ProviderError, RegistryError, OSError) as exc:
-                host_errors.append((host_cfg.host, str(exc)))
-                exit_code = 1
-                print(f"[{host_cfg.host}] host error: {exc}", file=sys.stderr)
-                continue
-
-            if args.repo is not None:
-                has_target = any(
-                    args.repo in {rec.remote_id, rec.full_name, rec.local_path}
-                    for rec in registry.records.values()
-                )
-                if has_target:
-                    matched_any_repo = True
-
-            try:
-                if not args.metadata_only:
-                    has_errors = sync_host_repos(
-                        registry=registry,
-                        root_dir=cfg.target_root,
-                        host_cfg=host_cfg,
-                        workers=cfg.workers,
-                        dry_run=args.dry_run,
-                        include_archived=cfg.include_archived or host_cfg.include_archived,
-                        include_forks=cfg.include_forks or host_cfg.include_forks,
-                        verbose=cfg.verbose,
-                        repo_filter=args.repo,
-                        git_timeout=cfg.git_timeout,
-                    )
-
-                    if has_errors:
-                        exit_code = 1
-            except (RegistryError, OSError) as exc:
-                host_errors.append((host_cfg.host, str(exc)))
-                exit_code = 1
-                print(f"[{host_cfg.host}] host error: {exc}", file=sys.stderr)
-            finally:
-                if not args.dry_run:
+        try:
+            with lock_ctx:
+                for host_cfg in hosts:
+                    log.info("[%s] Fetching remote metadata", host_cfg.host)
                     try:
-                        registry.save()
+                        provider = create_provider(host_cfg)
+                        registry = HostRegistry.load(
+                            cfg.registry_dir / f"{host_cfg.host}.json",
+                            host_cfg,
+                        )
+                        remote_repos = provider.fetch_repos()
+                        registry.merge_remote(remote_repos)
+                        log.info(
+                            "[%s] Loaded %d remote repositories",
+                            host_cfg.host,
+                            len(remote_repos),
+                        )
+                    except (ProviderError, RegistryError, OSError) as exc:
+                        host_errors.append((host_cfg.host, str(exc)))
+                        exit_code = 1
+                        log.error("[%s] Host error: %s", host_cfg.host, exc)
+                        print(f"[{host_cfg.host}] host error: {exc}", file=sys.stderr)
+                        continue
+
+                    if args.repo is not None:
+                        has_target = any(
+                            args.repo in {rec.remote_id, rec.full_name, rec.local_path}
+                            for rec in registry.records.values()
+                        )
+                        if has_target:
+                            matched_any_repo = True
+
+                    try:
+                        if not args.metadata_only:
+                            has_errors = sync_host_repos(
+                                registry=registry,
+                                root_dir=cfg.target_root,
+                                host_cfg=host_cfg,
+                                workers=cfg.workers,
+                                dry_run=args.dry_run,
+                                include_archived=cfg.include_archived or host_cfg.include_archived,
+                                include_forks=cfg.include_forks or host_cfg.include_forks,
+                                verbose=cfg.verbose,
+                                repo_filter=args.repo,
+                                git_timeout=cfg.git_timeout,
+                            )
+
+                            if has_errors:
+                                exit_code = 1
                     except (RegistryError, OSError) as exc:
                         host_errors.append((host_cfg.host, str(exc)))
                         exit_code = 1
-                        print(f"[{host_cfg.host}] registry save error: {exc}", file=sys.stderr)
+                        log.error("[%s] Host sync error: %s", host_cfg.host, exc)
+                        print(f"[{host_cfg.host}] host error: {exc}", file=sys.stderr)
+                    finally:
+                        if not args.dry_run:
+                            try:
+                                registry.save()
+                                log.debug("[%s] Registry saved", host_cfg.host)
+                            except (RegistryError, OSError) as exc:
+                                host_errors.append((host_cfg.host, str(exc)))
+                                exit_code = 1
+                                log.error("[%s] Registry save error: %s", host_cfg.host, exc)
+                                print(
+                                    f"[{host_cfg.host}] registry save error: {exc}",
+                                    file=sys.stderr,
+                                )
+        except KeyboardInterrupt:
+            log.warning("Sync interrupted by user (KeyboardInterrupt)")
+            raise
+        except Exception as exc:
+            log.error("Sync failed: %s", exc)
+            raise
 
-    if host_errors:
-        print("Host synchronization failures:", file=sys.stderr)
-        for failed_host, reason in host_errors:
-            print(f"  - {failed_host}: {reason}", file=sys.stderr)
+        if host_errors:
+            print("Host synchronization failures:", file=sys.stderr)
+            for failed_host, reason in host_errors:
+                print(f"  - {failed_host}: {reason}", file=sys.stderr)
 
-    if args.repo is not None and not matched_any_repo:
-        print(f"Error: repository {args.repo!r} not found in registries.", file=sys.stderr)
-        return 1
+        if args.repo is not None and not matched_any_repo:
+            log.error("Repository %r not found in registries", args.repo)
+            print(f"Error: repository {args.repo!r} not found in registries.", file=sys.stderr)
+            return 1
 
-    return exit_code
+        log.info("Finished sync (exit_code=%d)", exit_code)
+        return exit_code
 
 
 def cmd_list(args: argparse.Namespace) -> int:
@@ -349,6 +390,8 @@ def _apply_shared_defaults(args: argparse.Namespace) -> argparse.Namespace:
         args.verbose = None
     if not hasattr(args, "host"):
         args.host = None
+    if not hasattr(args, "log_file"):
+        args.log_file = None
     return args
 
 

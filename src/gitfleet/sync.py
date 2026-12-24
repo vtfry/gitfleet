@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 from pathlib import Path
 
+from gitfleet.log import get_logger
 from gitfleet.models import DEFAULT_GIT_TIMEOUT, HostConfig, RepoRecord, SyncStatus
 from gitfleet.registry import HostRegistry
 
@@ -192,6 +193,7 @@ def sync_host_repos(
     git_timeout: float = DEFAULT_GIT_TIMEOUT,
 ) -> bool:
     """Synchronize eligible repositories for a host in parallel and update registry records."""
+    log = get_logger()
     effective_archived = include_archived or host_cfg.include_archived
     effective_forks = include_forks or host_cfg.include_forks
     max_workers = max(1, workers)
@@ -203,6 +205,7 @@ def sync_host_repos(
             if repo_filter not in {rec.remote_id, rec.full_name, rec.local_path}:
                 continue
             if rec.removed_upstream:
+                log.debug("[%s] skip %s (removed upstream)", host_cfg.host, rec.full_name)
                 if verbose:
                     print(f"[{host_cfg.host}] skip {rec.full_name} (removed upstream)")
                 continue
@@ -217,6 +220,7 @@ def sync_host_repos(
         if skip_reason is not None:
             if rec.sync_policy == "ignore" and not dry_run:
                 rec.last_sync_status = "ignored"
+            log.debug("[%s] skip %s (%s)", host_cfg.host, rec.full_name, skip_reason)
             if verbose:
                 print(f"[{host_cfg.host}] skip {rec.full_name} ({skip_reason})")
             continue
@@ -256,6 +260,13 @@ def sync_host_repos(
             else:
                 has_errors = True
 
+            if status == "error":
+                log.error("[%s] %s: %s (%s)", host_cfg.host, status, rec.full_name, detail)
+            elif status == "dirty_skipped":
+                log.warning("[%s] %s: %s (%s)", host_cfg.host, status, rec.full_name, detail)
+            else:
+                log.info("[%s] %s: %s (%s)", host_cfg.host, status, rec.full_name, detail)
+
             if verbose or status in {"cloned", "updated", "dirty_skipped", "error"}:
                 stream = sys.stderr if status == "error" else sys.stdout
                 with print_lock:
@@ -268,6 +279,7 @@ def sync_host_repos(
             for rec in candidates:
                 if rec.remote_id not in completed_ids:
                     rec.last_sync_status = "error"
+                    log.warning("[%s] interrupted: %s", host_cfg.host, rec.full_name)
                     print(
                         f"[{host_cfg.host}] interrupted: {rec.full_name}",
                         file=sys.stderr,
