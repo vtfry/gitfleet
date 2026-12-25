@@ -136,7 +136,7 @@ class GitLabProviderTests(unittest.TestCase):
 
         with (
             patch.dict(os.environ, {"GITLAB_TOKEN": "glpat-secret"}, clear=True),
-            patch("gitfleet.providers.gitlab.urlopen", side_effect=fake_urlopen),
+            patch("gitfleet.providers._http.urlopen", side_effect=fake_urlopen),
         ):
             repos = GitLabProvider(cfg).fetch_repos()
 
@@ -182,7 +182,7 @@ class GitLabProviderTests(unittest.TestCase):
 
         with (
             patch.dict(os.environ, {}, clear=True),
-            patch("gitfleet.providers.gitlab.urlopen", side_effect=fake_urlopen),
+            patch("gitfleet.providers._http.urlopen", side_effect=fake_urlopen),
         ):
             repos = GitLabProvider(cfg).fetch_repos()
 
@@ -216,7 +216,7 @@ class GitLabProviderTests(unittest.TestCase):
 
         with (
             patch.dict(os.environ, {}, clear=True),
-            patch("gitfleet.providers.gitlab.urlopen", side_effect=fake_urlopen),
+            patch("gitfleet.providers._http.urlopen", side_effect=fake_urlopen),
         ):
             repos = GitLabProvider(cfg).fetch_repos()
 
@@ -243,7 +243,7 @@ class GitLabProviderTests(unittest.TestCase):
 
         with (
             patch.dict(os.environ, {"GITLAB_TOKEN": "glpat-secret"}, clear=True),
-            patch("gitfleet.providers.gitlab.urlopen", side_effect=fake_urlopen),
+            patch("gitfleet.providers._http.urlopen", side_effect=fake_urlopen),
             self.assertRaises(ProviderError) as ctx,
         ):
             GitLabProvider(cfg).fetch_repos()
@@ -267,7 +267,7 @@ class GitLabProviderTests(unittest.TestCase):
 
         with (
             patch.dict(os.environ, {"GITLAB_TOKEN": "bad"}, clear=True),
-            patch("gitfleet.providers.gitlab.urlopen", side_effect=http_err),
+            patch("gitfleet.providers._http.urlopen", side_effect=http_err),
             self.assertRaises(ProviderError) as http_ctx,
         ):
             GitLabProvider(cfg).fetch_repos()
@@ -276,7 +276,7 @@ class GitLabProviderTests(unittest.TestCase):
 
         with (
             patch.dict(os.environ, {"GITLAB_TOKEN": "tok"}, clear=True),
-            patch("gitfleet.providers.gitlab.urlopen", side_effect=URLError("dns failure")),
+            patch("gitfleet.providers._http.urlopen", side_effect=URLError("dns failure")),
             self.assertRaises(ProviderError) as net_ctx,
         ):
             GitLabProvider(cfg).fetch_repos()
@@ -285,7 +285,7 @@ class GitLabProviderTests(unittest.TestCase):
         with (
             patch.dict(os.environ, {"GITLAB_TOKEN": "tok"}, clear=True),
             patch(
-                "gitfleet.providers.gitlab.urlopen",
+                "gitfleet.providers._http.urlopen",
                 return_value=_FakeHTTPResponse({"error": "not a list"}),
             ),
             self.assertRaises(ProviderError) as type_ctx,
@@ -296,7 +296,7 @@ class GitLabProviderTests(unittest.TestCase):
         with (
             patch.dict(os.environ, {"GITLAB_TOKEN": "tok"}, clear=True),
             patch(
-                "gitfleet.providers.gitlab.urlopen",
+                "gitfleet.providers._http.urlopen",
                 return_value=_FakeHTTPResponse([{"id": 1, "name": "incomplete"}]),
             ),
             self.assertRaises(ProviderError) as field_ctx,

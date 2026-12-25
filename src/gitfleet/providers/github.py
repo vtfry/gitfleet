@@ -2,30 +2,21 @@
 
 from __future__ import annotations
 
-import json
 import os
-import re
-from contextlib import suppress
 from typing import Any
-from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode, urlparse
-from urllib.request import Request, urlopen
+from urllib.parse import quote, urlencode, urlparse
 
 from gitfleet.models import HostConfig, RepoMeta
+from gitfleet.providers._http import (
+    DEFAULT_TIMEOUT,
+    extract_next_url,
+    fetch_json_page,
+)
 from gitfleet.providers.base import ProviderError
 
 __all__ = ("GitHubProvider",)
 
-_NEXT_LINK_RE = re.compile(r'<([^>]+)>;\s*rel="next"')
-_DEFAULT_TIMEOUT = 30.0
 _PER_PAGE = 100
-
-
-def _extract_next_url(link_header: str | None) -> str | None:
-    if not link_header:
-        return None
-    match = _NEXT_LINK_RE.search(link_header)
-    return match.group(1) if match else None
 
 
 def _parse_repo_item(raw: dict[str, Any]) -> RepoMeta:
@@ -70,7 +61,7 @@ def _parse_repo_item(raw: dict[str, Any]) -> RepoMeta:
 class GitHubProvider:
     """GitHub REST API v3 provider using Python standard library."""
 
-    def __init__(self, host_cfg: HostConfig, timeout: float = _DEFAULT_TIMEOUT) -> None:
+    def __init__(self, host_cfg: HostConfig, timeout: float = DEFAULT_TIMEOUT) -> None:
         """Initialize the provider with host configuration and request timeout."""
         self._cfg = host_cfg
         self._timeout = timeout
@@ -78,19 +69,14 @@ class GitHubProvider:
         parsed_api = urlparse(host_cfg.api_url)
         self._expected_origin = (parsed_api.scheme, parsed_api.netloc)
 
-    def _validate_page_url(self, url: str) -> None:
-        # Prevent leaking Bearer token if a Link header redirects to an untrusted origin.
-        parsed = urlparse(url)
-        if (parsed.scheme, parsed.netloc) != self._expected_origin:
-            raise ProviderError(f"Pagination URL origin mismatch for {self._cfg.host}: {url}")
-
     def _build_initial_url(self) -> str:
         base = self._cfg.api_url.rstrip("/")
         if self._cfg.owner:
             # /users/<owner>/repos returns public repositories for users and organizations.
             # Leave 'owner' unset to fetch private repositories via /user/repos using a token.
+            encoded_owner = quote(self._cfg.owner, safe="")
             params = urlencode({"per_page": _PER_PAGE, "type": "all", "sort": "full_name"})
-            return f"{base}/users/{self._cfg.owner}/repos?{params}"
+            return f"{base}/users/{encoded_owner}/repos?{params}"
 
         if not self._token:
             raise ProviderError(
@@ -108,7 +94,6 @@ class GitHubProvider:
         return f"{base}/user/repos?{params}"
 
     def _request_page(self, url: str) -> tuple[list[dict[str, Any]], str | None]:
-        self._validate_page_url(url)
         headers: dict[str, str] = {
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
@@ -117,47 +102,16 @@ class GitHubProvider:
         if self._token:
             headers["Authorization"] = f"Bearer {self._token}"
 
-        request = Request(url, headers=headers, method="GET")
-        try:
-            with urlopen(request, timeout=self._timeout) as response:
-                status = response.getcode()
-                if status != 200:
-                    raise ProviderError(f"Unexpected HTTP {status} from GitHub API: {url}")
-                body = response.read().decode("utf-8")
-                next_url = _extract_next_url(response.headers.get("Link"))
-        except HTTPError as exc:
-            detail = ""
-            with suppress(UnicodeDecodeError, json.JSONDecodeError, OSError):
-                err_body = exc.read().decode("utf-8", errors="replace").strip()
-                if err_body:
-                    parsed_err = json.loads(err_body)
-                    if isinstance(parsed_err, dict) and "message" in parsed_err:
-                        detail = f": {parsed_err['message']}"
-            raise ProviderError(f"GitHub API HTTP {exc.code} for {self._cfg.host}{detail}") from exc
-        except URLError as exc:
-            raise ProviderError(
-                f"Network error connecting to {self._cfg.host}: {exc.reason}"
-            ) from exc
-        except TimeoutError as exc:
-            raise ProviderError(f"Request timed out for {self._cfg.host}: {url}") from exc
-
-        try:
-            payload = json.loads(body)
-        except json.JSONDecodeError as exc:
-            raise ProviderError(f"Invalid JSON returned by {self._cfg.host}: {exc}") from exc
-
-        if not isinstance(payload, list):
-            raise ProviderError(
-                f"Expected JSON array from {self._cfg.host}, got {type(payload).__name__}"
-            )
-
-        items: list[dict[str, Any]] = []
-        for entry in payload:
-            if not isinstance(entry, dict):
-                raise ProviderError("Expected JSON object inside repository list")
-            items.append(entry)
-
-        return items, next_url
+        items, resp_headers = fetch_json_page(
+            url,
+            headers=headers,
+            expected_origin=self._expected_origin,
+            host=self._cfg.host,
+            provider_label="GitHub",
+            timeout=self._timeout,
+            item_label="repository",
+        )
+        return items, extract_next_url(resp_headers.get("Link"))
 
     def fetch_repos(self) -> list[RepoMeta]:
         """Fetch all accessible repositories from GitHub with pagination.

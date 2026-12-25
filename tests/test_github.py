@@ -83,7 +83,7 @@ class GitHubProviderTests(unittest.TestCase):
 
         with (
             patch.dict(os.environ, {"TEST_GH_TOKEN": "secret-token"}, clear=False),
-            patch("gitfleet.providers.github.urlopen", side_effect=fake_urlopen),
+            patch("gitfleet.providers._http.urlopen", side_effect=fake_urlopen),
         ):
             provider = GitHubProvider(cfg)
             repos = provider.fetch_repos()
@@ -114,7 +114,7 @@ class GitHubProviderTests(unittest.TestCase):
         env_without_token = {k: v for k, v in os.environ.items() if k != "MISSING_GH_TOKEN"}
         with (
             patch.dict(os.environ, env_without_token, clear=True),
-            patch("gitfleet.providers.github.urlopen", side_effect=fake_urlopen),
+            patch("gitfleet.providers._http.urlopen", side_effect=fake_urlopen),
         ):
             provider = GitHubProvider(cfg)
             repos = provider.fetch_repos()
@@ -156,7 +156,7 @@ class GitHubProviderTests(unittest.TestCase):
 
         with (
             patch.dict(os.environ, {"TEST_GH_TOKEN": "bad-token"}, clear=False),
-            patch("gitfleet.providers.github.urlopen", side_effect=fake_urlopen),
+            patch("gitfleet.providers._http.urlopen", side_effect=fake_urlopen),
         ):
             provider = GitHubProvider(cfg)
             with self.assertRaises(ProviderError) as ctx:
@@ -180,7 +180,7 @@ class GitHubProviderTests(unittest.TestCase):
 
         with (
             patch.dict(os.environ, {"TEST_GH_TOKEN": "secret-token"}, clear=False),
-            patch("gitfleet.providers.github.urlopen", side_effect=fake_urlopen),
+            patch("gitfleet.providers._http.urlopen", side_effect=fake_urlopen),
             self.assertRaises(ProviderError),
         ):
             GitHubProvider(cfg).fetch_repos()

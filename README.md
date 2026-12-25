@@ -235,6 +235,7 @@ gitfleet/
 |       |-- sync.py
 |       `-- providers/
 |           |-- __init__.py
+|           |-- _http.py
 |           |-- base.py
 |           |-- gitea.py
 |           |-- github.py

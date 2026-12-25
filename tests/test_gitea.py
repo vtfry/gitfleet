@@ -130,7 +130,7 @@ class GiteaProviderTests(unittest.TestCase):
 
         with (
             patch.dict(os.environ, {"FORGEJO_TOKEN": "secret-token"}, clear=True),
-            patch("gitfleet.providers.gitea.urlopen", side_effect=fake_urlopen),
+            patch("gitfleet.providers._http.urlopen", side_effect=fake_urlopen),
         ):
             repos = GiteaProvider(cfg).fetch_repos()
 
@@ -168,7 +168,7 @@ class GiteaProviderTests(unittest.TestCase):
 
         with (
             patch.dict(os.environ, {}, clear=True),
-            patch("gitfleet.providers.gitea.urlopen", side_effect=fake_urlopen),
+            patch("gitfleet.providers._http.urlopen", side_effect=fake_urlopen),
         ):
             repos = GiteaProvider(cfg).fetch_repos()
 
@@ -196,7 +196,7 @@ class GiteaProviderTests(unittest.TestCase):
 
         with (
             patch.dict(os.environ, {"FORGEJO_TOKEN": "secret-token"}, clear=True),
-            patch("gitfleet.providers.gitea.urlopen", side_effect=fake_urlopen),
+            patch("gitfleet.providers._http.urlopen", side_effect=fake_urlopen),
             self.assertRaises(ProviderError) as ctx,
         ):
             GiteaProvider(cfg).fetch_repos()
@@ -208,7 +208,7 @@ class GiteaProviderTests(unittest.TestCase):
             host="codeberg.org",
             provider="forgejo",
             token_env="FORGEJO_TOKEN",
-            api_url="https://codeberg.org/api/v1",
+            api_url="https://codeberg.org",
         )
         err_stream = io.BytesIO(b'{"message": "token does not have required scope"}')
         http_err = HTTPError(
@@ -221,7 +221,7 @@ class GiteaProviderTests(unittest.TestCase):
 
         with (
             patch.dict(os.environ, {"FORGEJO_TOKEN": "bad-token"}, clear=True),
-            patch("gitfleet.providers.gitea.urlopen", side_effect=http_err),
+            patch("gitfleet.providers._http.urlopen", side_effect=http_err),
             self.assertRaises(ProviderError) as ctx,
         ):
             GiteaProvider(cfg).fetch_repos()
@@ -239,7 +239,7 @@ class GiteaProviderTests(unittest.TestCase):
 
         with (
             patch.dict(os.environ, {"FORGEJO_TOKEN": "tok"}, clear=True),
-            patch("gitfleet.providers.gitea.urlopen", side_effect=URLError("connection refused")),
+            patch("gitfleet.providers._http.urlopen", side_effect=URLError("connection refused")),
             self.assertRaises(ProviderError) as net_ctx,
         ):
             GiteaProvider(cfg).fetch_repos()
@@ -248,7 +248,7 @@ class GiteaProviderTests(unittest.TestCase):
         with (
             patch.dict(os.environ, {"FORGEJO_TOKEN": "tok"}, clear=True),
             patch(
-                "gitfleet.providers.gitea.urlopen",
+                "gitfleet.providers._http.urlopen",
                 return_value=_FakeHTTPResponse({"unexpected": "object"}),
             ),
             self.assertRaises(ProviderError) as type_ctx,
@@ -259,7 +259,7 @@ class GiteaProviderTests(unittest.TestCase):
         with (
             patch.dict(os.environ, {"FORGEJO_TOKEN": "tok"}, clear=True),
             patch(
-                "gitfleet.providers.gitea.urlopen",
+                "gitfleet.providers._http.urlopen",
                 return_value=_FakeHTTPResponse([{"id": 1, "name": "incomplete"}]),
             ),
             self.assertRaises(ProviderError) as field_ctx,

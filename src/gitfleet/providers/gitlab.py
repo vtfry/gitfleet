@@ -2,30 +2,22 @@
 
 from __future__ import annotations
 
-import json
 import os
-import re
-from contextlib import suppress
 from typing import Any
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from urllib.parse import quote, urlencode, urlparse
-from urllib.request import Request, urlopen
 
 from gitfleet.models import HostConfig, RepoMeta
+from gitfleet.providers._http import (
+    DEFAULT_TIMEOUT,
+    extract_next_url,
+    fetch_json_page,
+)
 from gitfleet.providers.base import ProviderError
 
 __all__ = ("GitLabProvider",)
 
-_NEXT_LINK_RE = re.compile(r'<([^>]+)>;\s*rel="next"')
-_DEFAULT_TIMEOUT = 30.0
 _PER_PAGE = 100
-
-
-def _extract_next_url(link_header: str | None) -> str | None:
-    if not link_header:
-        return None
-    match = _NEXT_LINK_RE.search(link_header)
-    return match.group(1) if match else None
 
 
 def _parse_repo_item(raw: dict[str, Any]) -> RepoMeta:
@@ -84,19 +76,13 @@ class _OwnerNotFoundError(ProviderError):
 class GitLabProvider:
     """GitLab REST API v4 provider using Python standard library."""
 
-    def __init__(self, host_cfg: HostConfig, timeout: float = _DEFAULT_TIMEOUT) -> None:
+    def __init__(self, host_cfg: HostConfig, timeout: float = DEFAULT_TIMEOUT) -> None:
         """Initialize the provider with host configuration and request timeout."""
         self._cfg = host_cfg
         self._timeout = timeout
         self._token = os.environ.get(host_cfg.token_env, "").strip()
         parsed_api = urlparse(host_cfg.api_url)
         self._expected_origin = (parsed_api.scheme, parsed_api.netloc)
-
-    def _validate_page_url(self, url: str) -> None:
-        # Prevent leaking PRIVATE-TOKEN if a Link header redirects to an untrusted origin.
-        parsed = urlparse(url)
-        if (parsed.scheme, parsed.netloc) != self._expected_origin:
-            raise ProviderError(f"Pagination URL origin mismatch for {self._cfg.host}: {url}")
 
     def _build_page_url(self, page: int, owner_kind: str = "users") -> str:
         base = self._cfg.api_url.rstrip("/")
@@ -135,7 +121,6 @@ class GitLabProvider:
         url: str,
         allow_404: bool = False,
     ) -> tuple[list[dict[str, Any]], str | None, str | None]:
-        self._validate_page_url(url)
         headers: dict[str, str] = {
             "Accept": "application/json",
             "User-Agent": "gitfleet",
@@ -143,51 +128,22 @@ class GitLabProvider:
         if self._token:
             headers["PRIVATE-TOKEN"] = self._token
 
-        request = Request(url, headers=headers, method="GET")
-        try:
-            with urlopen(request, timeout=self._timeout) as response:
-                status = response.getcode()
-                if status != 200:
-                    raise ProviderError(f"Unexpected HTTP {status} from GitLab API: {url}")
-                body = response.read().decode("utf-8")
-                next_url = _extract_next_url(response.headers.get("Link"))
-                next_page_hdr = response.headers.get("X-Next-Page")
-        except HTTPError as exc:
+        def _handle_http_error(exc: HTTPError) -> None:
             if exc.code == 404 and allow_404:
                 raise _OwnerNotFoundError(f"GitLab owner not found at {url}") from exc
-            detail = ""
-            with suppress(UnicodeDecodeError, json.JSONDecodeError, OSError):
-                err_body = exc.read().decode("utf-8", errors="replace").strip()
-                if err_body:
-                    parsed_err = json.loads(err_body)
-                    if isinstance(parsed_err, dict):
-                        msg = parsed_err.get("message") or parsed_err.get("error")
-                        if msg is not None:
-                            detail = f": {msg}"
-            raise ProviderError(f"GitLab API HTTP {exc.code} for {self._cfg.host}{detail}") from exc
-        except URLError as exc:
-            raise ProviderError(
-                f"Network error connecting to {self._cfg.host}: {exc.reason}"
-            ) from exc
-        except TimeoutError as exc:
-            raise ProviderError(f"Request timed out for {self._cfg.host}: {url}") from exc
 
-        try:
-            payload = json.loads(body)
-        except json.JSONDecodeError as exc:
-            raise ProviderError(f"Invalid JSON returned by {self._cfg.host}: {exc}") from exc
-
-        if not isinstance(payload, list):
-            raise ProviderError(
-                f"Expected JSON array from {self._cfg.host}, got {type(payload).__name__}"
-            )
-
-        items: list[dict[str, Any]] = []
-        for entry in payload:
-            if not isinstance(entry, dict):
-                raise ProviderError("Expected JSON object inside project list")
-            items.append(entry)
-
+        items, resp_headers = fetch_json_page(
+            url,
+            headers=headers,
+            expected_origin=self._expected_origin,
+            host=self._cfg.host,
+            provider_label="GitLab",
+            timeout=self._timeout,
+            item_label="project",
+            on_http_error=_handle_http_error if allow_404 else None,
+        )
+        next_url = extract_next_url(resp_headers.get("Link"))
+        next_page_hdr = resp_headers.get("X-Next-Page")
         next_page = next_page_hdr.strip() if isinstance(next_page_hdr, str) else ""
         return items, next_url, next_page or None
 
