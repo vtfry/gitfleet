@@ -266,8 +266,9 @@ def render_repo_list(
     policy: str,
     output_format: str,
     status: str = "all",
+    target_root: Path | None = None,
 ) -> None:
-    """Filter and print repository records across registries as a table or JSON."""
+    """Filter and print repository records across registries in the requested format."""
     matched: list[tuple[str, RepoRecord]] = []
     for reg in registries:
         for rec in reg.records.values():
@@ -289,6 +290,18 @@ def render_repo_list(
             entry["host"] = host
             out_items.append(entry)
         print(json.dumps(out_items, indent=2, ensure_ascii=True))
+        return
+
+    if output_format == "names":
+        for _, rec in matched:
+            print(rec.full_name)
+        return
+
+    if output_format == "paths":
+        base_root = target_root if target_root is not None else Path.cwd()
+        for _, rec in matched:
+            resolved_path = (base_root / Path(*rec.local_path.split("/"))).resolve()
+            print(resolved_path)
         return
 
     if not matched:

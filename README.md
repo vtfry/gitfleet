@@ -116,17 +116,19 @@ Useful flags for `sync`:
 - `--dry-run`: preview actions without executing `git` commands or lifecycle hooks
 - `--no-hooks`: skip configured `[hooks]` (`post_host` and `post_sync`) for the current run
 - `--include-archived` / `--include-forks`: override host-level filters for the current run
-- `--verbose`: print detailed per-repository progress
+- `-v` / `--verbose`: print detailed per-repository progress
+- `-q` / `--quiet`: suppress informational `stdout` output; emit errors to `stderr` only (mutually exclusive with `-v`/`--verbose`)
 
 ### List tracked repositories
 
-Inspect repositories stored in the local registry:
+Inspect repositories stored in the local registry (`--format` supports `table`, `json`, `paths`, and `names`):
 
 ```bash
 uv run gitfleet list
 uv run gitfleet list --visibility private --policy sync
 uv run gitfleet list --status error --format json
-uv run gitfleet list --archived yes --format json
+uv run gitfleet list --format names
+uv run gitfleet list --policy sync --format paths | fzf
 ```
 
 ### Set repository sync policy
@@ -185,7 +187,7 @@ Each host state file at `<registry_dir>/<host>.json` follows `schema_version = 1
       "default_branch": "main",
       "topics": [],
       "pushed_at": "2026-12-24T11:30:00Z",
-      "local_path": "https://github.com/owner/repo",
+      "local_path": "github.com/owner/repo",
       "sync_policy": "sync",
       "last_synced_at": "2026-12-24T12:00:00Z",
       "last_sync_status": "up_to_date",

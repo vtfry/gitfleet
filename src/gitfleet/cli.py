@@ -138,6 +138,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Skip configured [hooks] post_host and post_sync commands",
     )
+    sync_p.add_argument(
+        "-q",
+        "--quiet",
+        action="store_true",
+        help="Suppress informational stdout output; emit errors to stderr only",
+    )
 
     # --- list ---
     list_p = subparsers.add_parser(
@@ -172,7 +178,7 @@ def build_parser() -> argparse.ArgumentParser:
     list_p.add_argument(
         "--format",
         dest="output_format",
-        choices=("table", "json"),
+        choices=("table", "json", "paths", "names"),
         default="table",
         help="Output format (default: table)",
     )
@@ -230,10 +236,15 @@ def cmd_sync(args: argparse.Namespace) -> int:
     from gitfleet.registry import HostRegistry, RegistryError
     from gitfleet.sync import sync_host_repos
 
+    quiet = bool(getattr(args, "quiet", False))
+    if quiet and args.verbose:
+        raise ValueError("options -v/--verbose and -q/--quiet are mutually exclusive")
+
     cfg = _resolve_cli_config(args)
+    effective_verbose = cfg.verbose and not quiet
     hooks_enabled = not args.dry_run and not getattr(args, "no_hooks", False)
 
-    with configure_file_logging(cfg.log_file, verbose=cfg.verbose) as log:
+    with configure_file_logging(cfg.log_file, verbose=effective_verbose) as log:
         log.info(
             "Starting sync (config=%s, target_root=%s, registry_dir=%s, workers=%d, dry_run=%s)",
             cfg.config_path,
@@ -303,9 +314,10 @@ def cmd_sync(args: argparse.Namespace) -> int:
                                 dry_run=args.dry_run,
                                 include_archived=cfg.include_archived or host_cfg.include_archived,
                                 include_forks=cfg.include_forks or host_cfg.include_forks,
-                                verbose=cfg.verbose,
+                                verbose=effective_verbose,
                                 repo_filter=args.repo,
                                 git_timeout=cfg.git_timeout,
+                                quiet=quiet,
                             )
 
                             if host_has_errors:
@@ -355,7 +367,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
                                 changed_repos=host_changed,
                                 has_errors=host_has_errors,
                             ),
-                            verbose=cfg.verbose,
+                            verbose=effective_verbose,
                         )
                         if not hook_res.ok and cfg.hooks.fail_on_error:
                             exit_code = 1
@@ -390,7 +402,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
                     has_errors=exit_code != 0,
                     exit_code=exit_code,
                 ),
-                verbose=cfg.verbose,
+                verbose=effective_verbose,
             )
             if not hook_res.ok and cfg.hooks.fail_on_error:
                 exit_code = 1
@@ -412,6 +424,7 @@ def cmd_list(args: argparse.Namespace) -> int:
         policy=args.policy,
         status=args.status,
         output_format=args.output_format,
+        target_root=cfg.target_root,
     )
     return 0
 

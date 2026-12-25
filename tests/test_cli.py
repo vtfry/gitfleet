@@ -155,6 +155,102 @@ class CliParserTests(unittest.TestCase):
         self.assertIn("examples:", help_text)
         self.assertIn("gitfleet sync", help_text)
 
+    def test_quiet_and_pipe_formats_parsing(self) -> None:
+        parser = build_parser()
+
+        sync_q = parser.parse_args(["sync", "-q"])
+        self.assertTrue(sync_q.quiet)
+
+        sync_quiet = parser.parse_args(["sync", "--quiet"])
+        self.assertTrue(sync_quiet.quiet)
+
+        for fmt in ("paths", "names"):
+            list_args = parser.parse_args(["list", "--format", fmt])
+            self.assertEqual(list_args.output_format, fmt)
+
+    def test_sync_verbose_and_quiet_are_mutually_exclusive(self) -> None:
+        from gitfleet.cli import main
+
+        for argv in (
+            ["sync", "-v", "-q"],
+            ["-v", "sync", "--quiet"],
+            ["sync", "--verbose", "--quiet"],
+        ):
+            out = io.StringIO()
+            err = io.StringIO()
+            with patch("sys.stdout", out), patch("sys.stderr", err):
+                code = main(argv)
+            self.assertEqual(code, 1)
+            self.assertEqual(out.getvalue(), "")
+            self.assertIn("mutually exclusive", err.getvalue())
+
+    def test_sync_quiet_suppresses_stdout_but_keeps_stderr_errors(self) -> None:
+        import tempfile
+
+        from gitfleet.cli import main
+        from gitfleet.models import HostConfig, RepoMeta
+        from gitfleet.registry import HostRegistry
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work_dir = Path(tmp)
+            cfg_path = work_dir / "gitfleet.toml"
+            reg_dir = work_dir / "state"
+            target_root = work_dir / "repos"
+            cfg_path.write_text(
+                f"""
+                target_root = "{target_root.as_posix()}"
+                registry_dir = "{reg_dir.as_posix()}"
+
+                [[hosts]]
+                host = "github.com"
+                """,
+                encoding="utf-8",
+                newline="\n",
+            )
+
+            host_cfg = HostConfig(host="github.com", provider="github")
+            reg = HostRegistry.load(reg_dir / "github.com.json", host_cfg)
+            meta = RepoMeta(
+                remote_id="1",
+                name="demo",
+                full_name="alice/demo",
+                clone_url_ssh="git@github.com:alice/demo.git",
+                clone_url_https="https://github.com/alice/demo.git",
+                private=False,
+                archived=False,
+                fork=False,
+                disabled=False,
+                default_branch="main",
+                topics=(),
+                pushed_at=None,
+            )
+            reg.merge_remote([meta])
+            reg.save()
+
+            # Dry-run with --quiet must produce zero stdout
+            out = io.StringIO()
+            err = io.StringIO()
+            with (
+                patch("sys.stdout", out),
+                patch("sys.stderr", err),
+                patch(
+                    "gitfleet.providers.github.GitHubProvider.fetch_repos",
+                    return_value=[meta],
+                ),
+            ):
+                code = main(["sync", "-c", str(cfg_path), "--dry-run", "-q"])
+            self.assertEqual(code, 0)
+            self.assertEqual(out.getvalue(), "")
+            self.assertEqual(err.getvalue(), "")
+
+            # List --format paths resolves against target_root
+            list_out = io.StringIO()
+            with patch("sys.stdout", list_out):
+                list_code = main(["list", "-c", str(cfg_path), "--format", "paths"])
+            self.assertEqual(list_code, 0)
+            expected = str((target_root / "github.com" / "alice" / "demo").resolve())
+            self.assertEqual(list_out.getvalue().strip(), expected)
+
 
 if __name__ == "__main__":
     unittest.main()

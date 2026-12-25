@@ -191,16 +191,19 @@ def sync_host_repos(
     verbose: bool,
     repo_filter: str | None = None,
     git_timeout: float = DEFAULT_GIT_TIMEOUT,
+    quiet: bool = False,
 ) -> bool:
     """Synchronize eligible repositories for a host in parallel and update registry records.
 
     Mutates ``registry`` records in place with resulting status and timestamps
-    unless ``dry_run`` is enabled.
+    unless ``dry_run`` is enabled. When ``quiet`` is True, all informational
+    stdout output is suppressed while errors continue to be emitted to stderr.
 
     Returns:
         True if at least one repository failed to synchronize, False otherwise.
     """
     log = get_logger()
+    show_verbose = verbose and not quiet
     effective_archived = include_archived or host_cfg.include_archived
     effective_forks = include_forks or host_cfg.include_forks
     max_workers = max(1, workers)
@@ -213,7 +216,7 @@ def sync_host_repos(
                 continue
             if rec.removed_upstream:
                 log.debug("[%s] skip %s (removed upstream)", host_cfg.host, rec.full_name)
-                if verbose:
+                if show_verbose:
                     print(f"[{host_cfg.host}] skip {rec.full_name} (removed upstream)")
                 continue
             candidates.append(rec)
@@ -228,13 +231,13 @@ def sync_host_repos(
             if rec.sync_policy == "ignore" and not dry_run:
                 rec.last_sync_status = "ignored"
             log.debug("[%s] skip %s (%s)", host_cfg.host, rec.full_name, skip_reason)
-            if verbose:
+            if show_verbose:
                 print(f"[{host_cfg.host}] skip {rec.full_name} ({skip_reason})")
             continue
         candidates.append(rec)
 
     if not candidates:
-        if verbose:
+        if show_verbose:
             if repo_filter is not None:
                 print(f"[{host_cfg.host}] skip (no match for '{repo_filter}')")
             else:
@@ -242,9 +245,10 @@ def sync_host_repos(
         return False
 
     if dry_run:
-        for rec in candidates:
-            url = _select_clone_url(rec, host_cfg)
-            print(f"[{host_cfg.host}] dry-run {rec.sync_policy}: {rec.full_name} <- {url}")
+        if not quiet:
+            for rec in candidates:
+                url = _select_clone_url(rec, host_cfg)
+                print(f"[{host_cfg.host}] dry-run {rec.sync_policy}: {rec.full_name} <- {url}")
         return False
 
     has_errors = False
@@ -274,12 +278,17 @@ def sync_host_repos(
             else:
                 log.info("[%s] %s: %s (%s)", host_cfg.host, status, rec.full_name, detail)
 
-            if verbose or status in {"cloned", "updated", "dirty_skipped", "error"}:
-                stream = sys.stderr if status == "error" else sys.stdout
+            if status == "error":
                 with print_lock:
                     print(
                         f"[{host_cfg.host}] {status}: {rec.full_name} ({detail})",
-                        file=stream,
+                        file=sys.stderr,
+                    )
+            elif not quiet and (show_verbose or status in {"cloned", "updated", "dirty_skipped"}):
+                with print_lock:
+                    print(
+                        f"[{host_cfg.host}] {status}: {rec.full_name} ({detail})",
+                        file=sys.stdout,
                     )
     except KeyboardInterrupt:
         with print_lock:

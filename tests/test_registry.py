@@ -189,6 +189,61 @@ class HostRegistryTests(unittest.TestCase):
         self.assertIn("alice/pend-repo", pend_table)
         self.assertNotIn("alice/ok-repo", pend_table)
 
+    def test_render_repo_list_pipe_formats_names_and_paths(self) -> None:
+        reg = HostRegistry.load(self.reg_path, self.host_cfg)
+        reg.merge_remote(
+            [
+                _make_meta("501", "beta", "alice/beta"),
+                _make_meta("502", "alpha", "alice/alpha"),
+            ]
+        )
+        reg.save()
+
+        loaded = load_all_registries(self.reg_dir, host_filter=None)
+        target_root = self.reg_dir / "repos"
+
+        buf_names = io.StringIO()
+        with patch("sys.stdout", buf_names):
+            render_repo_list(
+                registries=loaded,
+                visibility="all",
+                archived="all",
+                policy="all",
+                output_format="names",
+                target_root=target_root,
+            )
+        self.assertEqual(buf_names.getvalue().splitlines(), ["alice/alpha", "alice/beta"])
+
+        buf_paths = io.StringIO()
+        with patch("sys.stdout", buf_paths):
+            render_repo_list(
+                registries=loaded,
+                visibility="all",
+                archived="all",
+                policy="all",
+                output_format="paths",
+                target_root=target_root,
+            )
+        expected_paths = [
+            str((target_root / "github.com" / "alice" / "alpha").resolve()),
+            str((target_root / "github.com" / "alice" / "beta").resolve()),
+        ]
+        self.assertEqual(buf_paths.getvalue().splitlines(), expected_paths)
+
+        # Empty match in pipe-friendly formats must produce empty stdout
+        for fmt in ("names", "paths"):
+            buf_empty = io.StringIO()
+            with patch("sys.stdout", buf_empty):
+                render_repo_list(
+                    registries=loaded,
+                    visibility="private",
+                    archived="all",
+                    policy="all",
+                    output_format=fmt,
+                    target_root=target_root,
+                )
+            self.assertEqual(buf_empty.getvalue(), "")
+
 
 if __name__ == "__main__":
     unittest.main()
