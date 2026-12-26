@@ -56,8 +56,17 @@ def configure_file_logging(
     Disables the logger without touching the filesystem when ``log_file`` is
     None; otherwise attaches a UTF-8 ``RotatingFileHandler`` (``DEBUG`` if
     ``verbose`` else ``INFO``) and closes it deterministically on exit.
+
+    Raises:
+        ValueError: If ``max_bytes < 1`` or ``backup_count < 0``.
     """
+    if isinstance(max_bytes, bool) or max_bytes < 1:
+        raise ValueError("max_bytes must be an integer >= 1")
+    if isinstance(backup_count, bool) or backup_count < 0:
+        raise ValueError("backup_count must be an integer >= 0")
+
     logger = get_logger()
+    prev_disabled = logger.disabled
     for existing in list(logger.handlers):
         logger.removeHandler(existing)
         existing.close()
@@ -67,13 +76,10 @@ def configure_file_logging(
         try:
             yield logger
         finally:
-            logger.disabled = False
+            logger.disabled = prev_disabled
         return
 
-    logger.disabled = False
-    logger.propagate = False
-    logger.setLevel(logging.DEBUG if verbose else logging.INFO)
-
+    level = logging.DEBUG if verbose else logging.INFO
     log_file.parent.mkdir(parents=True, exist_ok=True)
     handler = RotatingFileHandler(
         log_file,
@@ -81,12 +87,16 @@ def configure_file_logging(
         backupCount=backup_count,
         encoding="utf-8",
     )
-    handler.setLevel(logging.DEBUG if verbose else logging.INFO)
-    handler.setFormatter(_UtcIsoFormatter(fmt="%(asctime)s | %(levelname)-7s | %(message)s"))
-    logger.addHandler(handler)
 
     try:
+        logger.disabled = False
+        logger.propagate = False
+        logger.setLevel(level)
+        handler.setLevel(level)
+        handler.setFormatter(_UtcIsoFormatter(fmt="%(asctime)s | %(levelname)-7s | %(message)s"))
+        logger.addHandler(handler)
         yield logger
     finally:
         logger.removeHandler(handler)
         handler.close()
+        logger.disabled = prev_disabled

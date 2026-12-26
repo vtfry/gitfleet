@@ -106,6 +106,47 @@ class FileLoggingTests(unittest.TestCase):
         self.assertIn("before crash", log_path.read_text(encoding="utf-8"))
         self.assertEqual(logging.getLogger("gitfleet").handlers, [])
 
+    def test_validates_max_bytes_and_backup_count(self) -> None:
+        log_path = self.tmp_dir / "invalid.log"
+
+        for bad_max_bytes in (0, -5, True):
+            with (
+                self.assertRaises(ValueError),
+                configure_file_logging(
+                    log_path,
+                    max_bytes=bad_max_bytes,
+                ),
+            ):
+                pass
+
+        for bad_backup_count in (-1, False):
+            with (
+                self.assertRaises(ValueError),
+                configure_file_logging(
+                    log_path,
+                    backup_count=bad_backup_count,
+                ),
+            ):
+                pass
+
+        self.assertFalse(log_path.exists())
+
+    def test_restores_previous_disabled_state(self) -> None:
+        logger = get_logger()
+        logger.disabled = True
+        log_path = self.tmp_dir / "restore.log"
+
+        with configure_file_logging(log_path) as log:
+            self.assertFalse(log.disabled)
+            log.info("enabled inside context")
+
+        self.assertTrue(logger.disabled)
+
+        with configure_file_logging(None) as log:
+            self.assertTrue(log.disabled)
+
+        self.assertTrue(logger.disabled)
+
 
 if __name__ == "__main__":
     unittest.main()
