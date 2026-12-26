@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -40,6 +41,8 @@ def _run_git(
 ) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
     env.setdefault("GIT_TERMINAL_PROMPT", "0")
+    env.setdefault("GCM_INTERACTIVE", "never")
+    env.setdefault("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
     env.setdefault("GIT_HTTP_LOW_SPEED_LIMIT", "1000")
     env.setdefault("GIT_HTTP_LOW_SPEED_TIME", "60")
     return subprocess.run(
@@ -251,11 +254,24 @@ def sync_host_repos(
                 print(f"[{host_cfg.host}] dry-run {rec.sync_policy}: {rec.full_name} <- {url}")
         return False
 
+    if shutil.which("git") is None:
+        detail = "git executable not found in PATH"
+        for rec in candidates:
+            rec.last_sync_status = "error"
+            log.error("[%s] error: %s (%s)", host_cfg.host, rec.full_name, detail)
+            print(
+                f"[{host_cfg.host}] error: {rec.full_name} ({detail})",
+                file=sys.stderr,
+            )
+        return True
+
     has_errors = False
+    state_lock = threading.Lock()
     print_lock = threading.Lock()
     completed_ids: set[str] = set()
 
     executor = ThreadPoolExecutor(max_workers=max_workers)
+    future_map = {}
     try:
         future_map = {
             executor.submit(_sync_single_repo, rec, root_dir, host_cfg, effective_timeout): rec
@@ -264,12 +280,13 @@ def sync_host_repos(
         for future in as_completed(future_map):
             rec = future_map[future]
             status, detail = future.result()
-            completed_ids.add(rec.remote_id)
-            rec.last_sync_status = status
-            if status != "error":
-                rec.last_synced_at = _utc_now_iso()
-            else:
-                has_errors = True
+            with state_lock:
+                completed_ids.add(rec.remote_id)
+                rec.last_sync_status = status
+                if status != "error":
+                    rec.last_synced_at = _utc_now_iso()
+                else:
+                    has_errors = True
 
             if status == "error":
                 log.error("[%s] %s: %s (%s)", host_cfg.host, status, rec.full_name, detail)
@@ -291,9 +308,12 @@ def sync_host_repos(
                         file=sys.stdout,
                     )
     except KeyboardInterrupt:
-        with print_lock:
+        for future in future_map:
+            future.cancel()
+        with state_lock, print_lock:
             for rec in candidates:
                 if rec.remote_id not in completed_ids:
+                    completed_ids.add(rec.remote_id)
                     rec.last_sync_status = "error"
                     log.warning("[%s] interrupted: %s", host_cfg.host, rec.full_name)
                     print(

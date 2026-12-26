@@ -318,16 +318,26 @@ class SyncEngineTests(unittest.TestCase):
             _run_git(["version"], timeout=45.0)
 
         self.assertEqual(captured_envs[0]["GIT_TERMINAL_PROMPT"], "0")
+        self.assertEqual(captured_envs[0]["GCM_INTERACTIVE"], "never")
+        self.assertEqual(captured_envs[0]["GIT_SSH_COMMAND"], "ssh -o BatchMode=yes")
         self.assertEqual(captured_envs[0]["GIT_HTTP_LOW_SPEED_LIMIT"], "1000")
         self.assertEqual(captured_envs[0]["GIT_HTTP_LOW_SPEED_TIME"], "60")
 
         with (
-            patch.dict("os.environ", {"GIT_HTTP_LOW_SPEED_TIME": "180"}, clear=True),
+            patch.dict(
+                "os.environ",
+                {
+                    "GIT_HTTP_LOW_SPEED_TIME": "180",
+                    "GIT_SSH_COMMAND": "ssh -i ~/.ssh/custom_ed25519",
+                },
+                clear=True,
+            ),
             patch("subprocess.run", side_effect=fake_subprocess_run),
         ):
             _run_git(["version"], timeout=None)
 
         self.assertEqual(captured_envs[1]["GIT_HTTP_LOW_SPEED_TIME"], "180")
+        self.assertEqual(captured_envs[1]["GIT_SSH_COMMAND"], "ssh -i ~/.ssh/custom_ed25519")
 
     def test_cli_sync_timeout_flag_overrides_config(self) -> None:
         from gitfleet.cli import main
@@ -402,6 +412,7 @@ class SyncEngineTests(unittest.TestCase):
         stderr_buf = io.StringIO()
         with (
             patch.dict("os.environ", {}, clear=True),
+            patch("shutil.which", return_value="/usr/bin/git"),
             patch("gitfleet.providers.create_provider", return_value=_StubProvider()),
             patch("gitfleet.sync._run_git", side_effect=fake_run_git),
             patch("sys.stderr", stderr_buf),
@@ -490,6 +501,34 @@ class SyncEngineTests(unittest.TestCase):
 
         self.assertEqual(code, 1)
         self.assertIn("lock is held by another process", stderr_buf.getvalue())
+
+    def test_missing_git_executable_fails_fast_without_spawning_workers(self) -> None:
+        reg = HostRegistry(path=self.reg_path, host="github.com", provider="github")
+        reg.records["1"] = _make_record("1", "alice/one", policy="sync")
+        reg.records["2"] = _make_record("2", "alice/two", policy="mirror")
+
+        stderr_buf = io.StringIO()
+        with (
+            patch("shutil.which", return_value=None),
+            patch("gitfleet.sync._run_git") as mock_git,
+            patch("sys.stderr", stderr_buf),
+        ):
+            has_errors = sync_host_repos(
+                registry=reg,
+                root_dir=self.root_dir,
+                host_cfg=self.host_cfg,
+                workers=4,
+                dry_run=False,
+                include_archived=False,
+                include_forks=False,
+                verbose=False,
+            )
+
+        self.assertTrue(has_errors)
+        mock_git.assert_not_called()
+        self.assertEqual(reg.records["1"].last_sync_status, "error")
+        self.assertEqual(reg.records["2"].last_sync_status, "error")
+        self.assertIn("git executable not found in PATH", stderr_buf.getvalue())
 
 
 if __name__ == "__main__":
