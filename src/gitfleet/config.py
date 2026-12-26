@@ -171,19 +171,22 @@ def discover_config_path(
     env_map = os.environ if env is None else env
     work_dir = Path.cwd() if cwd is None else cwd
 
-    if explicit_path is not None:
-        return _resolve_path(str(explicit_path), work_dir)
+    try:
+        if explicit_path is not None:
+            return _resolve_path(str(explicit_path), work_dir)
 
-    raw_env_cfg = env_map.get("GITFLEET_CONFIG", "").strip()
-    if raw_env_cfg:
-        return _resolve_path(raw_env_cfg, work_dir)
+        raw_env_cfg = env_map.get("GITFLEET_CONFIG", "").strip()
+        if raw_env_cfg:
+            return _resolve_path(raw_env_cfg, work_dir)
 
-    checked: list[Path] = []
-    for rel_candidate in DEFAULT_CONFIG_CANDIDATES:
-        candidate = (work_dir / rel_candidate).resolve()
-        checked.append(candidate)
-        if candidate.is_file():
-            return candidate
+        checked: list[Path] = []
+        for rel_candidate in DEFAULT_CONFIG_CANDIDATES:
+            candidate = (work_dir / rel_candidate).resolve()
+            checked.append(candidate)
+            if candidate.is_file():
+                return candidate
+    except OSError as exc:
+        raise ConfigError(f"Failed to access configuration path in {work_dir}: {exc}") from exc
 
     searched_list = ", ".join(DEFAULT_CONFIG_CANDIDATES)
     raise ConfigError(f"No configuration file found in {work_dir} (searched: {searched_list})")
@@ -289,12 +292,15 @@ def load_config(config_path: Path) -> AppConfig:
     Raises:
         ConfigError: If the file cannot be read, parsed, or fails validation.
     """
-    resolved_cfg = config_path.expanduser().resolve()
-    if not resolved_cfg.is_file():
-        raise ConfigError(f"Configuration file not found: {resolved_cfg}")
+    try:
+        resolved_cfg = config_path.expanduser().resolve()
+        if not resolved_cfg.is_file():
+            raise ConfigError(f"Configuration file not found: {resolved_cfg}")
+        raw_bytes = resolved_cfg.read_bytes()
+    except OSError as exc:
+        raise ConfigError(f"Failed to read configuration file {config_path}: {exc}") from exc
 
     try:
-        raw_bytes = resolved_cfg.read_bytes()
         data = tomllib.loads(raw_bytes.decode("utf-8"))
     except UnicodeDecodeError as exc:
         raise ConfigError(f"Configuration file must be valid UTF-8: {resolved_cfg}") from exc

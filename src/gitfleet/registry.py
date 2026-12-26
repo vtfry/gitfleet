@@ -166,10 +166,9 @@ class HostRegistry:
         serialized = json.dumps(payload, indent=2, ensure_ascii=True) + "\n"
 
         parent = self.path.parent
-        parent.mkdir(parents=True, exist_ok=True)
-
         tmp_path: Path | None = None
         try:
+            parent.mkdir(parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile(
                 mode="w",
                 encoding="utf-8",

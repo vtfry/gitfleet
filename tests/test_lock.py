@@ -39,6 +39,15 @@ class ProcessLockTests(unittest.TestCase):
         with second:
             self.assertTrue(self.lock_path.is_file())
 
+    def test_acquire_wraps_mkdir_os_error_into_lock_error(self) -> None:
+        blocking_file = Path(self._tmp.name) / "not-a-dir"
+        blocking_file.write_text("occupied", encoding="utf-8")
+
+        lock = ProcessLock(blocking_file / "gitfleet.lock")
+        with self.assertRaises(LockError) as ctx:
+            lock.acquire()
+        self.assertIn("Failed to open lock file", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

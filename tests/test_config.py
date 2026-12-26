@@ -5,6 +5,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from gitfleet.config import (
     DEFAULT_CONFIG_CANDIDATES,
@@ -144,6 +145,22 @@ class ConfigLoaderTests(unittest.TestCase):
             )
             with self.assertRaises(ConfigError):
                 load_config(bad_cfg)
+
+    def test_os_error_raises_config_error(self) -> None:
+        cfg_path = self._write_toml('[[hosts]]\nhost = "github.com"\n')
+        with (
+            patch.object(Path, "read_bytes", side_effect=OSError("permission denied")),
+            self.assertRaises(ConfigError) as load_ctx,
+        ):
+            load_config(cfg_path)
+        self.assertIn("Failed to read configuration file", str(load_ctx.exception))
+
+        with (
+            patch.object(Path, "is_file", side_effect=OSError("disk error")),
+            self.assertRaises(ConfigError) as disc_ctx,
+        ):
+            discover_config_path(env={}, cwd=self.tmp_dir)
+        self.assertIn("Failed to access configuration path", str(disc_ctx.exception))
 
 
 class LayeredConfigTests(unittest.TestCase):

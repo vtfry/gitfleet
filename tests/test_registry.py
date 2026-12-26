@@ -244,6 +244,19 @@ class HostRegistryTests(unittest.TestCase):
                 )
             self.assertEqual(buf_empty.getvalue(), "")
 
+    def test_save_wraps_mkdir_os_error_into_registry_error(self) -> None:
+        blocking_file = self.reg_dir / "not-a-dir"
+        blocking_file.write_text("occupied", encoding="utf-8")
+
+        reg = HostRegistry(
+            path=blocking_file / "github.com.json",
+            host="github.com",
+            provider="github",
+        )
+        with self.assertRaises(RegistryError) as ctx:
+            reg.save()
+        self.assertIn("Failed to atomically save registry", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

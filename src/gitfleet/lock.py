@@ -103,12 +103,12 @@ class ProcessLock:
         if self._fd is not None:
             return
 
-        self.lock_path.parent.mkdir(parents=True, exist_ok=True)
         flags = os.O_CREAT | os.O_RDWR
         if hasattr(os, "O_CLOEXEC"):
             flags |= os.O_CLOEXEC
 
         try:
+            self.lock_path.parent.mkdir(parents=True, exist_ok=True)
             fd = os.open(self.lock_path, flags, 0o600)
         except OSError as exc:
             raise LockError(f"Failed to open lock file {self.lock_path}: {exc}") from exc
