@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import tempfile
+from collections.abc import Mapping
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
@@ -130,18 +131,32 @@ class HostRegistry:
             records=records,
         )
 
-    def merge_remote(self, remote_repos: list[RepoMeta]) -> None:
+    def merge_remote(
+        self,
+        remote_repos: list[RepoMeta],
+        *,
+        pinned_policies: Mapping[str, SyncPolicy] | None = None,
+    ) -> None:
         """Merge fetched remote metadata into local state and mark missing upstream repos."""
         seen_ids: set[str] = set()
         for meta in remote_repos:
             seen_ids.add(meta.remote_id)
+            pinned_policy = (
+                pinned_policies.get(meta.remote_id) if pinned_policies is not None else None
+            )
             existing = self.records.get(meta.remote_id)
             if existing is None:
                 local_path = _build_local_path(self.host, meta.full_name)
-                self.records[meta.remote_id] = RepoRecord.from_meta(meta, local_path=local_path)
+                self.records[meta.remote_id] = RepoRecord.from_meta(
+                    meta,
+                    local_path=local_path,
+                    sync_policy=pinned_policy if pinned_policy is not None else "sync",
+                )
             else:
                 existing.update_from_meta(meta)
                 existing.removed_upstream = False
+                if pinned_policy is not None:
+                    existing.sync_policy = pinned_policy
 
         for remote_id, record in self.records.items():
             if remote_id not in seen_ids:

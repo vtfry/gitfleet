@@ -282,6 +282,146 @@ class CliParserTests(unittest.TestCase):
         with patch.dict(os.environ, {"TERM": "dumb"}, clear=True):
             self.assertEqual(colorize_status("updated", stream=tty_stream), "updated")
 
+    def test_sync_pinned_only_host_skips_fetch_repos_and_applies_pinned_policy(self) -> None:
+        import tempfile
+
+        from gitfleet.cli import ExitCode, main
+        from gitfleet.models import HostConfig, RepoMeta
+        from gitfleet.registry import HostRegistry
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work_dir = Path(tmp)
+            cfg_path = work_dir / "gitfleet.toml"
+            reg_dir = work_dir / "state"
+            target_root = work_dir / "repos"
+            cfg_path.write_text(
+                f"""
+                target_root = "{target_root.as_posix()}"
+                registry_dir = "{reg_dir.as_posix()}"
+
+                [[hosts]]
+                host = "github.com"
+                pinned_only = true
+
+                [[repos]]
+                host = "github.com"
+                full_name = "octocat/Hello-World"
+                policy = "mirror"
+                """,
+                encoding="utf-8",
+                newline="\n",
+            )
+
+            pinned_meta = RepoMeta(
+                remote_id="99",
+                name="Hello-World",
+                full_name="octocat/Hello-World",
+                clone_url_ssh="git@github.com:octocat/Hello-World.git",
+                clone_url_https="https://" + "github.com" + "/octocat/Hello-World.git",
+                private=False,
+                archived=False,
+                fork=False,
+                disabled=False,
+                default_branch="main",
+                topics=("demo",),
+                pushed_at=None,
+            )
+
+            out = io.StringIO()
+            err = io.StringIO()
+            with (
+                patch("sys.stdout", out),
+                patch("sys.stderr", err),
+                patch(
+                    "gitfleet.providers.github.GitHubProvider.fetch_repos",
+                    side_effect=AssertionError("fetch_repos must not run for pinned_only host"),
+                ),
+                patch(
+                    "gitfleet.providers.github.GitHubProvider.fetch_repo",
+                    return_value=pinned_meta,
+                ) as mock_fetch_repo,
+            ):
+                code = main(["sync", "-c", str(cfg_path), "--metadata-only", "-v"])
+            self.assertIn("[github.com] metadata refreshed (1 repos, 1 pinned)", out.getvalue())
+            self.assertEqual(err.getvalue(), "")
+
+            self.assertEqual(code, ExitCode.OK)
+            mock_fetch_repo.assert_called_once_with("octocat/Hello-World")
+
+            reg = HostRegistry.load(
+                reg_dir / "github.com.json",
+                HostConfig(host="github.com", provider="github"),
+            )
+            self.assertEqual(list(reg.records.keys()), ["99"])
+            self.assertEqual(reg.records["99"].full_name, "octocat/Hello-World")
+            self.assertEqual(reg.records["99"].sync_policy, "mirror")
+
+    def test_sync_deduplicates_pinned_repo_present_in_fetch_repos(self) -> None:
+        import tempfile
+
+        from gitfleet.cli import ExitCode, main
+        from gitfleet.models import HostConfig, RepoMeta
+        from gitfleet.registry import HostRegistry
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work_dir = Path(tmp)
+            cfg_path = work_dir / "gitfleet.toml"
+            reg_dir = work_dir / "state"
+            target_root = work_dir / "repos"
+            cfg_path.write_text(
+                f"""
+                target_root = "{target_root.as_posix()}"
+                registry_dir = "{reg_dir.as_posix()}"
+
+                [[hosts]]
+                host = "github.com"
+
+                [[repos]]
+                host = "github.com"
+                full_name = "alice/demo"
+                policy = "ignore"
+                """,
+                encoding="utf-8",
+                newline="\n",
+            )
+
+            repo_meta = RepoMeta(
+                remote_id="1",
+                name="demo",
+                full_name="alice/demo",
+                clone_url_ssh="git@github.com:alice/demo.git",
+                clone_url_https="https://" + "github.com" + "/alice/demo.git",
+                private=False,
+                archived=False,
+                fork=False,
+                disabled=False,
+                default_branch="main",
+                topics=(),
+                pushed_at=None,
+            )
+
+            with (
+                patch("sys.stdout", io.StringIO()),
+                patch("sys.stderr", io.StringIO()),
+                patch(
+                    "gitfleet.providers.github.GitHubProvider.fetch_repos",
+                    return_value=[repo_meta],
+                ),
+                patch(
+                    "gitfleet.providers.github.GitHubProvider.fetch_repo",
+                    return_value=repo_meta,
+                ),
+            ):
+                code = main(["sync", "-c", str(cfg_path), "--metadata-only", "-q"])
+
+            self.assertEqual(code, ExitCode.OK)
+            reg = HostRegistry.load(
+                reg_dir / "github.com.json",
+                HostConfig(host="github.com", provider="github"),
+            )
+            self.assertEqual(len(reg.records), 1)
+            self.assertEqual(reg.records["1"].sync_policy, "ignore")
+
 
 if __name__ == "__main__":
     unittest.main()

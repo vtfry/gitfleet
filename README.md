@@ -71,6 +71,12 @@ token_env = "GITHUB_TOKEN"
 api_url = "https://api.github.com"
 include_archived = false
 include_forks = false
+# pinned_only = true  # set to true to skip host-wide enumeration and sync only [[repos]]
+
+[[repos]]
+host = "github.com"
+full_name = "octocat/Hello-World"
+policy = "sync"
 
 [hooks]
 post_host = ["python", "scripts/on_host_done.py"]
@@ -78,6 +84,8 @@ post_sync = ["python", "scripts/on_sync_done.py"]
 timeout = 300
 fail_on_error = false
 ```
+
+Individual external repositories declared under `[[repos]]` are fetched by `full_name` through the matching `[[hosts]]` provider and merged into `<registry_dir>/<host>.json` alongside host-wide repositories. Set `pinned_only = true` on a host entry when you only want to harvest its `[[repos]]` entries without enumerating an entire account or organization.
 
 Export the personal access token matching each configured `token_env` (`GITHUB_TOKEN`, `GITLAB_TOKEN`, `GITEA_TOKEN`, or `FORGEJO_TOKEN`) before syncing private repositories or authenticated user endpoints:
 

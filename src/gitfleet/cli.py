@@ -249,6 +249,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
     from gitfleet.hooks import HookContext, run_hook
     from gitfleet.lock import DEFAULT_LOCK_FILENAME, ProcessLock
     from gitfleet.log import configure_file_logging
+    from gitfleet.models import RepoMeta, SyncPolicy
     from gitfleet.providers import ProviderError, create_provider
     from gitfleet.registry import HostRegistry, RegistryError
     from gitfleet.sync import sync_host_repos
@@ -297,13 +298,43 @@ def cmd_sync(args: argparse.Namespace) -> int:
                         before_synced = {
                             rid: rec.last_synced_at for rid, rec in registry.records.items()
                         }
-                        remote_repos = provider.fetch_repos()
-                        registry.merge_remote(remote_repos)
+                        repos_by_id: dict[str, RepoMeta] = {}
+                        if not host_cfg.pinned_only:
+                            for meta in provider.fetch_repos():
+                                repos_by_id[meta.remote_id] = meta
+
+                        pinned_policies: dict[str, SyncPolicy] = {}
+                        for pinned in cfg.repos:
+                            if pinned.host != host_cfg.host:
+                                continue
+                            pinned_meta = provider.fetch_repo(pinned.full_name)
+                            repos_by_id[pinned_meta.remote_id] = pinned_meta
+                            pinned_policies[pinned_meta.remote_id] = pinned.policy
+
+                        if host_cfg.pinned_only and not pinned_policies:
+                            warn_msg = (
+                                f"[{host_cfg.host}] pinned_only is enabled "
+                                "but no [[repos]] entries are configured"
+                            )
+                            log.warning("%s", warn_msg)
+                            if effective_verbose:
+                                print(f"Warning: {warn_msg}", file=sys.stderr)
+
+                        remote_repos = list(repos_by_id.values())
+                        registry.merge_remote(
+                            remote_repos,
+                            pinned_policies=pinned_policies or None,
+                        )
                         log.info(
                             "[%s] Loaded %d remote repositories",
                             host_cfg.host,
                             len(remote_repos),
                         )
+                        if effective_verbose and args.metadata_only:
+                            print(
+                                f"[{host_cfg.host}] metadata refreshed "
+                                f"({len(remote_repos)} repos, {len(pinned_policies)} pinned)"
+                            )
                     except (ProviderError, RegistryError, OSError) as exc:
                         host_errors.append((host_cfg.host, str(exc)))
                         exit_code = ExitCode.SYNC_ERROR

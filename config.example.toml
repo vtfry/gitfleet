@@ -49,6 +49,14 @@ include_forks = false
 # Optional: restrict harvesting to a specific user or organization instead
 # of the authenticated user
 #owner = "octocat"
+# Optional: skip host-wide enumeration and sync only [[repos]] for this host
+#pinned_only = false
+
+# Example: explicitly pinned repositories (merged into <registry_dir>/<host>.json)
+#[[repos]]
+#host = "github.com"
+#full_name = "octocat/Hello-World"
+#policy = "sync" # sync | mirror | ignore (default: "sync")
 
 # Example: GitLab.com or self-hosted GitLab
 #[[hosts]]
