@@ -101,6 +101,7 @@ class AppConfig:
     workers: int = DEFAULT_WORKERS
     host_filter: str | None = None
     verbose: bool = False
+    debug: bool = False
     include_archived: bool = False
     include_forks: bool = False
     log_file: Path | None = None

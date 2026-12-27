@@ -52,7 +52,7 @@ When `-c`/`--config` and `GITFLEET_CONFIG` are not set, `gitfleet` searches the 
 5. `gitfleet.toml`
 6. `config.toml`
 
-Runtime settings resolve with precedence **`CLI > ENV > TOML > Defaults`**. Supported environment overrides: `GITFLEET_CONFIG`, `GITFLEET_TARGET_ROOT`, `GITFLEET_REGISTRY_DIR`, `GITFLEET_GIT_TIMEOUT`, `GITFLEET_WORKERS`, `GITFLEET_HOST`, `GITFLEET_VERBOSE`, `GITFLEET_INCLUDE_ARCHIVED`, `GITFLEET_INCLUDE_FORKS`, and `GITFLEET_LOG_FILE`.
+Runtime settings resolve with precedence **`CLI > ENV > TOML > Defaults`**. Supported environment overrides: `GITFLEET_CONFIG`, `GITFLEET_TARGET_ROOT`, `GITFLEET_REGISTRY_DIR`, `GITFLEET_GIT_TIMEOUT`, `GITFLEET_WORKERS`, `GITFLEET_HOST`, `GITFLEET_VERBOSE`, `GITFLEET_DEBUG`, `GITFLEET_INCLUDE_ARCHIVED`, `GITFLEET_INCLUDE_FORKS`, and `GITFLEET_LOG_FILE`.
 
 Example `config.toml`:
 
@@ -103,7 +103,7 @@ If `owner` is set on a host entry, public repositories for that user, organizati
 
 ## CLI Usage
 
-Both `gitfleet` and the short `gf` alias are installed as entrypoints. Shared options `-c`/`--config <path>`, `-v`/`--verbose`, `--host <host>`, and `--log-file <path>` can be placed either before or after any subcommand (`sync`, `list`, `policy`, `status`).
+Both `gitfleet` and the short `gf` alias are installed as entrypoints. Shared options `-c`/`--config <path>`, `-v`/`--verbose`, `--debug`, `--host <host>`, and `--log-file <path>` can be placed either before or after any subcommand (`sync`, `list`, `policy`, `status`). Passing `--debug` (or setting `GITFLEET_DEBUG=1`) prints full Python tracebacks to `stderr` and writes debug diagnostics to the log file; when `--log-file` or `GITFLEET_LOG_FILE` is set, early configuration and lock errors are also recorded in that log file.
 
 ### Synchronize repositories
 

@@ -19,6 +19,7 @@ class CliParserTests(unittest.TestCase):
         args = _parse(["status"])
         self.assertIsNone(args.config)
         self.assertIsNone(args.verbose)
+        self.assertIsNone(args.debug)
         self.assertIsNone(args.host)
         self.assertIsNone(args.log_file)
 
@@ -421,6 +422,69 @@ class CliParserTests(unittest.TestCase):
             )
             self.assertEqual(len(reg.records), 1)
             self.assertEqual(reg.records["1"].sync_policy, "ignore")
+
+    def test_debug_flag_and_env_emit_tracebacks_and_exception_class(self) -> None:
+        import os
+        import tempfile
+
+        from gitfleet.cli import ExitCode, main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_cfg = Path(tmp) / "broken.toml"
+            bad_cfg.write_text("[[hosts]\nhost = 'github.com'\n", encoding="utf-8", newline="\n")
+
+            err_default = io.StringIO()
+            with (
+                patch("sys.stderr", err_default),
+                patch.dict(os.environ, {}, clear=True),
+            ):
+                code = main(["sync", "-c", str(bad_cfg)])
+            self.assertEqual(code, ExitCode.USAGE_OR_CONFIG_ERROR)
+            self.assertIn("ConfigError:", err_default.getvalue())
+            self.assertNotIn("Traceback (most recent call last):", err_default.getvalue())
+
+            err_debug = io.StringIO()
+            with (
+                patch("sys.stderr", err_debug),
+                patch.dict(os.environ, {}, clear=True),
+            ):
+                code_dbg = main(["sync", "-c", str(bad_cfg), "--debug"])
+            self.assertEqual(code_dbg, ExitCode.USAGE_OR_CONFIG_ERROR)
+            self.assertIn("ConfigError:", err_debug.getvalue())
+            self.assertIn("Traceback (most recent call last):", err_debug.getvalue())
+
+            err_env = io.StringIO()
+            with (
+                patch("sys.stderr", err_env),
+                patch.dict(os.environ, {"GITFLEET_DEBUG": "1"}, clear=True),
+            ):
+                code_env = main(["sync", "-c", str(bad_cfg)])
+            self.assertEqual(code_env, ExitCode.USAGE_OR_CONFIG_ERROR)
+            self.assertIn("Traceback (most recent call last):", err_env.getvalue())
+
+    def test_early_config_error_writes_to_fallback_log_file(self) -> None:
+        import os
+        import tempfile
+
+        from gitfleet.cli import ExitCode, main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work_dir = Path(tmp)
+            bad_cfg = work_dir / "broken.toml"
+            bad_cfg.write_text("[[repos]]\nhost = 'unknown.example'\nfull_name = 'a/b'\n")
+            fallback_log = work_dir / "logs" / "startup.log"
+
+            with (
+                patch("sys.stderr", io.StringIO()),
+                patch.dict(os.environ, {}, clear=True),
+            ):
+                code = main(["sync", "-c", str(bad_cfg), "--log-file", str(fallback_log)])
+
+            self.assertEqual(code, ExitCode.USAGE_OR_CONFIG_ERROR)
+            self.assertTrue(fallback_log.is_file())
+            log_text = fallback_log.read_text(encoding="utf-8")
+            self.assertIn("ConfigError:", log_text)
+            self.assertIn("Traceback (most recent call last):", log_text)
 
 
 if __name__ == "__main__":

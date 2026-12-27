@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import math
+import os
 import sys
+import traceback
 from enum import IntEnum
 from pathlib import Path
 
@@ -75,6 +77,12 @@ def _build_common_parser() -> argparse.ArgumentParser:
         type=Path,
         default=argparse.SUPPRESS,
         help="Write structured logs to file (overrides GITFLEET_LOG_FILE and config)",
+    )
+    common.add_argument(
+        "--debug",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="Enable debug diagnostics and print full Python tracebacks on errors",
     )
     return common
 
@@ -235,6 +243,7 @@ def _resolve_cli_config(args: argparse.Namespace):
         workers=getattr(args, "workers", None),
         host=args.host,
         verbose=args.verbose,
+        debug=args.debug,
         include_archived=getattr(args, "include_archived", None),
         include_forks=getattr(args, "include_forks", None),
         log_file=args.log_file,
@@ -260,9 +269,10 @@ def cmd_sync(args: argparse.Namespace) -> int:
 
     cfg = _resolve_cli_config(args)
     effective_verbose = cfg.verbose and not quiet
+    log_verbose = effective_verbose or cfg.debug
     hooks_enabled = not args.dry_run and not getattr(args, "no_hooks", False)
 
-    with configure_file_logging(cfg.log_file, verbose=effective_verbose) as log:
+    with configure_file_logging(cfg.log_file, verbose=log_verbose) as log:
         log.info(
             "Starting sync (config=%s, target_root=%s, registry_dir=%s, workers=%d, dry_run=%s)",
             cfg.config_path,
@@ -336,10 +346,16 @@ def cmd_sync(args: argparse.Namespace) -> int:
                                 f"({len(remote_repos)} repos, {len(pinned_policies)} pinned)"
                             )
                     except (ProviderError, RegistryError, OSError) as exc:
-                        host_errors.append((host_cfg.host, str(exc)))
+                        err_detail = f"{type(exc).__name__}: {exc}"
+                        host_errors.append((host_cfg.host, err_detail))
                         exit_code = ExitCode.SYNC_ERROR
-                        log.error("[%s] Host error: %s", host_cfg.host, exc)
-                        print(f"[{host_cfg.host}] host error: {exc}", file=sys.stderr)
+                        log.error(
+                            "[%s] Host error: %s",
+                            host_cfg.host,
+                            err_detail,
+                            exc_info=log_verbose,
+                        )
+                        print(f"[{host_cfg.host}] host error: {err_detail}", file=sys.stderr)
                         continue
 
                     if args.repo is not None:
@@ -371,11 +387,17 @@ def cmd_sync(args: argparse.Namespace) -> int:
                             if host_has_errors:
                                 exit_code = ExitCode.SYNC_ERROR
                     except (RegistryError, OSError) as exc:
+                        err_detail = f"{type(exc).__name__}: {exc}"
                         host_has_errors = True
-                        host_errors.append((host_cfg.host, str(exc)))
+                        host_errors.append((host_cfg.host, err_detail))
                         exit_code = ExitCode.SYNC_ERROR
-                        log.error("[%s] Host sync error: %s", host_cfg.host, exc)
-                        print(f"[{host_cfg.host}] host error: {exc}", file=sys.stderr)
+                        log.error(
+                            "[%s] Host sync error: %s",
+                            host_cfg.host,
+                            err_detail,
+                            exc_info=log_verbose,
+                        )
+                        print(f"[{host_cfg.host}] host error: {err_detail}", file=sys.stderr)
                     finally:
                         if not args.dry_run:
                             try:
@@ -383,12 +405,18 @@ def cmd_sync(args: argparse.Namespace) -> int:
                                 registry_saved = True
                                 log.debug("[%s] Registry saved", host_cfg.host)
                             except (RegistryError, OSError) as exc:
+                                err_detail = f"{type(exc).__name__}: {exc}"
                                 host_has_errors = True
-                                host_errors.append((host_cfg.host, str(exc)))
+                                host_errors.append((host_cfg.host, err_detail))
                                 exit_code = ExitCode.SYNC_ERROR
-                                log.error("[%s] Registry save error: %s", host_cfg.host, exc)
+                                log.error(
+                                    "[%s] Registry save error: %s",
+                                    host_cfg.host,
+                                    err_detail,
+                                    exc_info=log_verbose,
+                                )
                                 print(
-                                    f"[{host_cfg.host}] registry save error: {exc}",
+                                    f"[{host_cfg.host}] registry save error: {err_detail}",
                                     file=sys.stderr,
                                 )
 
@@ -423,7 +451,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
             log.warning("Sync interrupted by user (KeyboardInterrupt)")
             raise
         except Exception as exc:
-            log.error("Sync failed: %s", exc)
+            log.exception("Unhandled sync error (%s): %s", type(exc).__name__, exc)
             raise
 
         if host_errors:
@@ -511,11 +539,42 @@ def _apply_shared_defaults(args: argparse.Namespace) -> argparse.Namespace:
         args.config = None
     if not hasattr(args, "verbose"):
         args.verbose = None
+    if not hasattr(args, "debug"):
+        args.debug = None
     if not hasattr(args, "host"):
         args.host = None
     if not hasattr(args, "log_file"):
         args.log_file = None
     return args
+
+
+def _is_debug_enabled(args: argparse.Namespace) -> bool:
+    if args.debug is not None:
+        return bool(args.debug)
+    raw_env = os.environ.get("GITFLEET_DEBUG", "").strip().lower()
+    return raw_env in {"1", "true", "yes", "on"}
+
+
+def _report_cli_error(
+    exc: BaseException,
+    args: argparse.Namespace,
+    *,
+    write_fallback_log: bool = False,
+) -> None:
+    debug = _is_debug_enabled(args)
+    label = type(exc).__name__
+    print(f"{label}: {exc}", file=sys.stderr)
+    if debug:
+        traceback.print_exc(file=sys.stderr)
+
+    if write_fallback_log:
+        from gitfleet.config import resolve_fallback_log_file
+        from gitfleet.log import configure_file_logging
+
+        fallback_log = resolve_fallback_log_file(args.log_file)
+        if fallback_log is not None:
+            with configure_file_logging(fallback_log, verbose=debug or bool(args.verbose)) as log:
+                log.error("%s: %s", label, exc, exc_info=True)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -542,13 +601,13 @@ def main(argv: list[str] | None = None) -> int:
         print("\nInterrupted.", file=sys.stderr)
         return ExitCode.INTERRUPTED
     except LockError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
+        _report_cli_error(exc, args, write_fallback_log=True)
         return ExitCode.LOCKED
     except (ConfigError, ValueError) as exc:
-        print(f"Error: {exc}", file=sys.stderr)
+        _report_cli_error(exc, args, write_fallback_log=True)
         return ExitCode.USAGE_OR_CONFIG_ERROR
     except Exception as exc:
-        print(f"Error: {exc}", file=sys.stderr)
+        _report_cli_error(exc, args, write_fallback_log=True)
         return ExitCode.SYNC_ERROR
 
 

@@ -472,7 +472,7 @@ class SyncEngineTests(unittest.TestCase):
 
         self.assertEqual(code, 1)
         err_out = stderr_buf.getvalue()
-        self.assertIn("gitlab.com: invalid authentication token", err_out)
+        self.assertIn("gitlab.com: ProviderError: invalid authentication token", err_out)
         self.assertIn("Host synchronization failures:", err_out)
 
         healthy_reg = HostRegistry.load(self.reg_path, self.host_cfg)

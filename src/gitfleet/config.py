@@ -33,6 +33,7 @@ __all__ = (
     "ConfigError",
     "discover_config_path",
     "load_config",
+    "resolve_fallback_log_file",
     "resolve_runtime_config",
 )
 
@@ -74,9 +75,29 @@ class CliOverrides:
     workers: int | None = None
     host: str | None = None
     verbose: bool | None = None
+    debug: bool | None = None
     include_archived: bool | None = None
     include_forks: bool | None = None
     log_file: Path | None = None
+
+
+def resolve_fallback_log_file(
+    cli_log_file: Path | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+    cwd: Path | None = None,
+) -> Path | None:
+    """Resolve log file path from CLI flag or GITFLEET_LOG_FILE before full config load."""
+    env_map = os.environ if env is None else env
+    work_dir = Path.cwd() if cwd is None else cwd
+
+    if cli_log_file is not None:
+        return _resolve_path(str(cli_log_file), work_dir)
+    if raw_env := env_map.get("GITFLEET_LOG_FILE", "").strip():
+        if raw_env.lower() in {"none", "off"}:
+            return None
+        return _resolve_path(raw_env, work_dir)
+    return None
 
 
 class ConfigError(ValueError):
@@ -461,6 +482,7 @@ def resolve_runtime_config(
     workers = base_cfg.workers
     host_filter = base_cfg.host_filter
     verbose = base_cfg.verbose
+    debug = base_cfg.debug
     include_archived = base_cfg.include_archived
     include_forks = base_cfg.include_forks
     log_file = base_cfg.log_file
@@ -487,6 +509,9 @@ def resolve_runtime_config(
     if raw_env := env_map.get("GITFLEET_VERBOSE", "").strip():
         verbose = _parse_env_bool(raw_env, "GITFLEET_VERBOSE")
 
+    if raw_env := env_map.get("GITFLEET_DEBUG", "").strip():
+        debug = _parse_env_bool(raw_env, "GITFLEET_DEBUG")
+
     if raw_env := env_map.get("GITFLEET_INCLUDE_ARCHIVED", "").strip():
         include_archived = _parse_env_bool(raw_env, "GITFLEET_INCLUDE_ARCHIVED")
 
@@ -509,6 +534,8 @@ def resolve_runtime_config(
         host_filter = overrides.host
     if overrides.verbose is not None:
         verbose = overrides.verbose
+    if overrides.debug is not None:
+        debug = overrides.debug
     if overrides.include_archived is not None:
         include_archived = overrides.include_archived
     if overrides.include_forks is not None:
@@ -525,6 +552,7 @@ def resolve_runtime_config(
         workers=workers,
         host_filter=host_filter,
         verbose=verbose,
+        debug=debug,
         include_archived=include_archived,
         include_forks=include_forks,
         log_file=log_file,
