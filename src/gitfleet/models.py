@@ -16,6 +16,7 @@ __all__ = (
     "AppConfig",
     "HooksConfig",
     "HostConfig",
+    "PinnedRepoConfig",
     "RepoMeta",
     "RepoRecord",
     "SyncPolicy",
@@ -66,6 +67,16 @@ class HostConfig:
     token_env: str = "GITHUB_TOKEN"
     api_url: str = "https://api.github.com"
     owner: str | None = None
+    pinned_only: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class PinnedRepoConfig:
+    """Explicitly pinned repository configuration entry from [[repos]]."""
+
+    host: str
+    full_name: str
+    policy: SyncPolicy = "sync"
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,6 +96,7 @@ class AppConfig:
     target_root: Path
     registry_dir: Path
     hosts: list[HostConfig] = field(default_factory=list)
+    repos: list[PinnedRepoConfig] = field(default_factory=list)
     git_timeout: float = DEFAULT_GIT_TIMEOUT
     workers: int = DEFAULT_WORKERS
     host_filter: str | None = None

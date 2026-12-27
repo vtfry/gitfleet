@@ -15,10 +15,13 @@ from gitfleet.models import (
     DEFAULT_GIT_TIMEOUT,
     DEFAULT_HOOK_TIMEOUT,
     DEFAULT_WORKERS,
+    VALID_POLICIES,
     VALID_TRANSPORTS,
     AppConfig,
     HooksConfig,
     HostConfig,
+    PinnedRepoConfig,
+    SyncPolicy,
     TransportType,
 )
 
@@ -232,6 +235,12 @@ def _parse_host(raw_host: Any, index: int) -> HostConfig:
     if raw_owner is not None:
         owner = _parse_str(raw_owner, "owner", context)
 
+    pinned_only = _parse_bool(
+        raw_host.get("pinned_only", False),
+        "pinned_only",
+        context,
+    )
+
     return HostConfig(
         host=host,
         provider=provider,
@@ -241,6 +250,43 @@ def _parse_host(raw_host: Any, index: int) -> HostConfig:
         token_env=token_env,
         api_url=api_url,
         owner=owner,
+        pinned_only=pinned_only,
+    )
+
+
+def _parse_pinned_repo(
+    raw_repo: Any,
+    index: int,
+    configured_hosts: set[str],
+) -> PinnedRepoConfig:
+    context = f"repos[{index}]"
+    if not isinstance(raw_repo, dict):
+        raise ConfigError(f"{context}: entry must be a TOML table")
+
+    host = _parse_str(raw_repo.get("host"), "host", context)
+    if host not in configured_hosts:
+        raise ConfigError(f"{context}: unknown host '{host}' (must be defined under [[hosts]])")
+
+    raw_full_name = _parse_str(raw_repo.get("full_name"), "full_name", context)
+    parts = [part for part in raw_full_name.strip("/").split("/") if part]
+    if len(parts) < 2:
+        raise ConfigError(
+            f"{context}: 'full_name' must be in 'owner/repo' format (got {raw_full_name!r})"
+        )
+    full_name = "/".join(parts)
+    context = f"repos[{host}/{full_name}]"
+
+    raw_policy = raw_repo.get("policy", "sync")
+    policy_str = _parse_str(raw_policy, "policy", context).lower()
+    if policy_str not in VALID_POLICIES:
+        allowed = ", ".join(sorted(VALID_POLICIES))
+        raise ConfigError(f"{context}: 'policy' must be one of: {allowed}")
+    policy: SyncPolicy = policy_str  # type: ignore[assignment]
+
+    return PinnedRepoConfig(
+        host=host,
+        full_name=full_name,
+        policy=policy,
     )
 
 
@@ -359,12 +405,30 @@ def load_config(config_path: Path) -> AppConfig:
         seen_hosts.add(host_cfg.host)
         hosts.append(host_cfg)
 
+    raw_repos = data.get("repos", [])
+    if not isinstance(raw_repos, list):
+        raise ConfigError("root: 'repos' must be an array of tables ([[repos]])")
+
+    repos: list[PinnedRepoConfig] = []
+    seen_repos: set[tuple[str, str]] = set()
+    for idx, entry in enumerate(raw_repos):
+        repo_cfg = _parse_pinned_repo(entry, idx, seen_hosts)
+        repo_key = (repo_cfg.host, repo_cfg.full_name)
+        if repo_key in seen_repos:
+            raise ConfigError(
+                "Duplicate repository entry in configuration: "
+                f"'{repo_cfg.host}/{repo_cfg.full_name}'"
+            )
+        seen_repos.add(repo_key)
+        repos.append(repo_cfg)
+
     hooks = _parse_hooks(data.get("hooks"))
 
     return AppConfig(
         target_root=target_root,
         registry_dir=registry_dir,
         hosts=hosts,
+        repos=repos,
         git_timeout=git_timeout,
         workers=workers,
         log_file=log_file,
@@ -456,6 +520,7 @@ def resolve_runtime_config(
         target_root=target_root,
         registry_dir=registry_dir,
         hosts=base_cfg.hosts,
+        repos=base_cfg.repos,
         git_timeout=git_timeout,
         workers=workers,
         host_filter=host_filter,

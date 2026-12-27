@@ -162,6 +162,111 @@ class ConfigLoaderTests(unittest.TestCase):
             discover_config_path(env={}, cwd=self.tmp_dir)
         self.assertIn("Failed to access configuration path", str(disc_ctx.exception))
 
+    def test_load_pinned_repos_and_pinned_only_host(self) -> None:
+        cfg_path = self._write_toml(
+            """
+            [[hosts]]
+            host = "github.com"
+            pinned_only = true
+
+            [[hosts]]
+            host = "gitlab.com"
+            provider = "gitlab"
+
+            [[repos]]
+            host = "github.com"
+            full_name = "/octocat/Hello-World/"
+
+            [[repos]]
+            host = "gitlab.com"
+            full_name = "acme/sub/tool"
+            policy = "mirror"
+            """
+        )
+
+        cfg = load_config(cfg_path)
+        self.assertTrue(cfg.hosts[0].pinned_only)
+        self.assertFalse(cfg.hosts[1].pinned_only)
+        self.assertEqual(len(cfg.repos), 2)
+
+        self.assertEqual(cfg.repos[0].host, "github.com")
+        self.assertEqual(cfg.repos[0].full_name, "octocat/Hello-World")
+        self.assertEqual(cfg.repos[0].policy, "sync")
+
+        self.assertEqual(cfg.repos[1].host, "gitlab.com")
+        self.assertEqual(cfg.repos[1].full_name, "acme/sub/tool")
+        self.assertEqual(cfg.repos[1].policy, "mirror")
+
+        resolved = resolve_runtime_config(CliOverrides(config=cfg_path), env={})
+        self.assertEqual(resolved.repos, cfg.repos)
+
+    def test_pinned_repos_validation_errors(self) -> None:
+        invalid_configs = [
+            (
+                """
+                [[hosts]]
+                host = "github.com"
+                pinned_only = "yes"
+                """,
+                "pinned_only",
+            ),
+            (
+                """
+                [[hosts]]
+                host = "github.com"
+
+                [[repos]]
+                host = "codeberg.org"
+                full_name = "alice/tool"
+                """,
+                "unknown host",
+            ),
+            (
+                """
+                [[hosts]]
+                host = "github.com"
+
+                [[repos]]
+                host = "github.com"
+                full_name = "single-segment"
+                """,
+                "owner/repo",
+            ),
+            (
+                """
+                [[hosts]]
+                host = "github.com"
+
+                [[repos]]
+                host = "github.com"
+                full_name = "octocat/Hello-World"
+                policy = "invalid"
+                """,
+                "policy",
+            ),
+            (
+                """
+                [[hosts]]
+                host = "github.com"
+
+                [[repos]]
+                host = "github.com"
+                full_name = "octocat/Hello-World"
+
+                [[repos]]
+                host = "github.com"
+                full_name = "/octocat/Hello-World/"
+                """,
+                "Duplicate repository",
+            ),
+        ]
+
+        for toml_text, expected_fragment in invalid_configs:
+            bad_path = self._write_toml(toml_text)
+            with self.assertRaises(ConfigError) as ctx:
+                load_config(bad_path)
+            self.assertIn(expected_fragment, str(ctx.exception))
+
 
 class LayeredConfigTests(unittest.TestCase):
     def setUp(self) -> None:
