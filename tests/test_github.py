@@ -6,6 +6,7 @@ import io
 import json
 import os
 import unittest
+from http.client import IncompleteRead
 from unittest.mock import patch
 from urllib.error import HTTPError
 
@@ -184,6 +185,57 @@ class GitHubProviderTests(unittest.TestCase):
             self.assertRaises(ProviderError),
         ):
             GitHubProvider(cfg).fetch_repos()
+
+    def test_owner_is_url_encoded_in_initial_url(self) -> None:
+        cfg = HostConfig(
+            host="github.com",
+            provider="github",
+            token_env="MISSING_GH_TOKEN",
+            owner="acme/team one",
+        )
+        captured_urls: list[str] = []
+
+        def fake_urlopen(request: object, timeout: float = 30.0) -> _FakeHTTPResponse:
+            captured_urls.append(request.full_url)
+            return _FakeHTTPResponse([])
+
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch("gitfleet.providers._http.urlopen", side_effect=fake_urlopen),
+        ):
+            GitHubProvider(cfg).fetch_repos()
+
+        self.assertEqual(len(captured_urls), 1)
+        self.assertIn("/users/acme%2Fteam%20one/repos?", captured_urls[0])
+
+    def test_http_exception_and_os_error_raise_provider_error(self) -> None:
+        cfg = HostConfig(
+            host="github.com",
+            provider="github",
+            token_env="TEST_GH_TOKEN",
+        )
+
+        with (
+            patch.dict(os.environ, {"TEST_GH_TOKEN": "secret-token"}, clear=False),
+            patch(
+                "gitfleet.providers._http.urlopen",
+                side_effect=IncompleteRead(b'[{"id": 1'),
+            ),
+            self.assertRaises(ProviderError) as http_ctx,
+        ):
+            GitHubProvider(cfg).fetch_repos()
+        self.assertIn("HTTP connection error", str(http_ctx.exception))
+
+        with (
+            patch.dict(os.environ, {"TEST_GH_TOKEN": "secret-token"}, clear=False),
+            patch(
+                "gitfleet.providers._http.urlopen",
+                side_effect=ConnectionResetError("connection reset by peer"),
+            ),
+            self.assertRaises(ProviderError) as os_ctx,
+        ):
+            GitHubProvider(cfg).fetch_repos()
+        self.assertIn("HTTP connection error", str(os_ctx.exception))
 
 
 if __name__ == "__main__":

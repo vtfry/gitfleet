@@ -6,6 +6,7 @@ import io
 import json
 import os
 import unittest
+from http.client import IncompleteRead
 from typing import Any
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
@@ -266,6 +267,28 @@ class GiteaProviderTests(unittest.TestCase):
         ):
             GiteaProvider(cfg).fetch_repos()
         self.assertIn("Missing required field", str(field_ctx.exception))
+
+        with (
+            patch.dict(os.environ, {"FORGEJO_TOKEN": "tok"}, clear=True),
+            patch(
+                "gitfleet.providers._http.urlopen",
+                side_effect=IncompleteRead(b"[{"),
+            ),
+            self.assertRaises(ProviderError) as inc_ctx,
+        ):
+            GiteaProvider(cfg).fetch_repos()
+        self.assertIn("HTTP connection error", str(inc_ctx.exception))
+
+        with (
+            patch.dict(os.environ, {"FORGEJO_TOKEN": "tok"}, clear=True),
+            patch(
+                "gitfleet.providers._http.urlopen",
+                side_effect=ConnectionResetError("connection reset by peer"),
+            ),
+            self.assertRaises(ProviderError) as reset_ctx,
+        ):
+            GiteaProvider(cfg).fetch_repos()
+        self.assertIn("HTTP connection error", str(reset_ctx.exception))
 
 
 if __name__ == "__main__":

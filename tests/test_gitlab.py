@@ -6,6 +6,7 @@ import io
 import json
 import os
 import unittest
+from http.client import RemoteDisconnected
 from typing import Any
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
@@ -303,6 +304,28 @@ class GitLabProviderTests(unittest.TestCase):
         ):
             GitLabProvider(cfg).fetch_repos()
         self.assertIn("Missing required field", str(field_ctx.exception))
+
+        with (
+            patch.dict(os.environ, {"GITLAB_TOKEN": "tok"}, clear=True),
+            patch(
+                "gitfleet.providers._http.urlopen",
+                side_effect=RemoteDisconnected("remote end closed connection"),
+            ),
+            self.assertRaises(ProviderError) as conn_ctx,
+        ):
+            GitLabProvider(cfg).fetch_repos()
+        self.assertIn("HTTP connection error", str(conn_ctx.exception))
+
+        with (
+            patch.dict(os.environ, {"GITLAB_TOKEN": "tok"}, clear=True),
+            patch(
+                "gitfleet.providers._http.urlopen",
+                side_effect=ConnectionResetError("connection reset"),
+            ),
+            self.assertRaises(ProviderError) as reset_ctx,
+        ):
+            GitLabProvider(cfg).fetch_repos()
+        self.assertIn("HTTP connection error", str(reset_ctx.exception))
 
 
 if __name__ == "__main__":
