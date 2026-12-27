@@ -8,7 +8,7 @@ Cross-platform (Windows and Linux) CLI utility for harvesting repository metadat
 - **Atomic per-host registry & process lock**: tracks repositories by immutable `remote_id` in `registry/<host>.json` (preserving local paths and policies across renames, flagging `removed_upstream`) and guards concurrent runs via a non-blocking `gitfleet.lock`.
 - **Fault-isolated multi-host sync**: continues syncing healthy hosts when an individual host fails, reporting a consolidated failure summary and non-zero exit code.
 - **Structured rotating file logs**: optional UTC ISO-8601 file logging (`RotatingFileHandler`) via `log_file`, `GITFLEET_LOG_FILE`, or `--log-file` for unattended cron, systemd, and Task Scheduler runs.
-- **Out-of-process lifecycle hooks**: run external scripts or backup tools after each host (`post_host`) or after the full sync session (`post_sync`) with structured `GITFLEET_HOOK_*` environment variables.
+- **Extensible lifecycle hooks**: combine external commands (`post_host`, `post_sync`) with in-process Python hook plugins discovered via `gitfleet.hooks` entry points or loaded directly from local scripts/modules (`plugins`, `order`, `disabled`).
 - **Safe parallel synchronization**: wraps system `git` via `ThreadPoolExecutor`, leveraging native SSH keys, credential helpers, and proxy settings. Skips `git pull --ff-only` automatically when local uncommitted changes are detected (`dirty_skipped`).
 - **Flexible sync policies**: per-repository control via `sync`, `mirror` (`--mirror` / `remote update --prune`), and `ignore`.
 - **Multi-provider architecture**: clean `GitProvider` protocol (`src/gitfleet/providers/`) supporting GitHub, GitLab, Gitea, and Forgejo (including self-hosted instances).
@@ -172,14 +172,30 @@ Status labels in `sync` progress output and `list` tables are highlighted with A
 
 ## Lifecycle Hooks
 
-Configure external commands under `[hooks]` in TOML using argument arrays (`shell=False`) for cross-platform safety:
+Configure external commands and in-process Python hook plugins under `[hooks]` in TOML:
 
-- `post_host`: runs after `registry/<host>.json` is saved for a host.
-- `post_sync`: runs once at the end of `gitfleet sync` after releasing the process lock.
-- `timeout`: per-hook timeout in seconds (default `300`, `0` disables timeout).
-- `fail_on_error`: when `true`, a non-zero hook exit code or timeout sets the `gitfleet sync` exit code to `1` (default `false`).
+- `post_host`: external command array (`shell=False`) executed after `registry/<host>.json` is saved for a host.
+- `post_sync`: external command array (`shell=False`) executed once at the end of `gitfleet sync` after releasing the process lock.
+- `plugins`: list of local Python scripts (`"scripts/custom_hook.py"`) or import callables (`"my_pkg.hooks:on_hook"`, optionally prefixed as `"name=..."`) receiving a `gitfleet.hooks.HookContext` instance.
+- `order`: optional list of plugin names and/or `"post_host"` / `"post_sync"` specifying explicit execution order; unlisted active hooks run afterward.
+- `disabled`: list of plugin names (including installed entry-point plugins) or `"post_host"` / `"post_sync"` to skip.
+- `timeout`: per-command timeout in seconds (default `300`, `0` disables timeout).
+- `fail_on_error`: when `true`, a hook or plugin failure sets the `gitfleet sync` exit code to `1` (default `false`).
 
-Hook processes run with their working directory set to the config base directory (`config.parent`, or `config.parent.parent` when using `.local/gitfleet.toml`) and receive runtime metadata via environment variables:
+Installed Python packages can also register entry points under group `"gitfleet.hooks"` (for example `my-plugin = "my_pkg.hooks:on_hook"`). Local scripts must define `on_hook(ctx)`, `handle_hook(ctx)`, or `hook(ctx)` (callable or `HookPlugin` object).
+
+Python hook plugins are invoked for every lifecycle event (`post_host` after each host registry save, and `post_sync` once at the end of `gitfleet sync`). Inspect `ctx.event` inside your handler to filter specific events:
+
+```python
+from gitfleet.hooks import HookContext
+
+
+def on_hook(ctx: HookContext) -> None:
+    if ctx.event == "post_host" and ctx.registry_file is not None:
+        print(f"Updated registry for {ctx.host}: {ctx.registry_file}")
+```
+
+External hook processes run with their working directory set to the config base directory (`config.parent`, or `config.parent.parent` when using `.local/gitfleet.toml`) and receive runtime metadata via environment variables:
 
 - Common: `GITFLEET_HOOK_EVENT` (`post_host` or `post_sync`), `GITFLEET_TARGET_ROOT`, `GITFLEET_REGISTRY_DIR`, `GITFLEET_CONFIG_PATH`, `GITFLEET_METADATA_ONLY`, `GITFLEET_HOOK_CHANGED_REPOS`, `GITFLEET_HOOK_HAS_ERRORS`
 - `post_host` only: `GITFLEET_HOOK_HOST`, `GITFLEET_HOOK_PROVIDER`, `GITFLEET_HOOK_REGISTRY_FILE`

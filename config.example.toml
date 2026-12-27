@@ -93,8 +93,13 @@ include_forks = false
 #   post_host: GITFLEET_HOOK_HOST, GITFLEET_HOOK_PROVIDER,
 #              GITFLEET_HOOK_REGISTRY_FILE
 #   post_sync: GITFLEET_HOOK_HOSTS, GITFLEET_HOOK_EXIT_CODE
+# Installed Python packages can also register entry points under group
+# "gitfleet.hooks", or local Python scripts/callables can be listed in 'plugins'.
 #[hooks]
 #post_host = ["python", "scripts/on_host_done.py"]
 #post_sync = ["python", "scripts/on_sync_done.py"]
+#plugins = ["scripts/custom_hook.py", "audit=my_pkg.hooks:on_hook"]
+#order = ["audit", "custom_hook", "post_sync"]
+#disabled = ["unused-installed-plugin"]
 #timeout = 300
 #fail_on_error = false

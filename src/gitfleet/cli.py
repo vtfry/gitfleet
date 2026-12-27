@@ -428,7 +428,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
                     )
                     total_changed_repos += host_changed
 
-                    if hooks_enabled and registry_saved and cfg.hooks.post_host:
+                    if hooks_enabled and registry_saved:
                         hook_res = run_hook(
                             cfg.hooks,
                             HookContext(
@@ -464,7 +464,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
             print(f"Error: repository {args.repo!r} not found in registries.", file=sys.stderr)
             exit_code = ExitCode.SYNC_ERROR
 
-        if hooks_enabled and cfg.hooks.post_sync:
+        if hooks_enabled:
             hook_res = run_hook(
                 cfg.hooks,
                 HookContext(

@@ -81,10 +81,13 @@ class PinnedRepoConfig:
 
 @dataclass(frozen=True, slots=True)
 class HooksConfig:
-    """Lifecycle hook commands executed after host or session synchronization."""
+    """Lifecycle hook commands and Python plugins executed during synchronization."""
 
     post_host: tuple[str, ...] = ()
     post_sync: tuple[str, ...] = ()
+    plugins: tuple[str, ...] = ()
+    order: tuple[str, ...] = ()
+    disabled: tuple[str, ...] = ()
     timeout: float = DEFAULT_HOOK_TIMEOUT
     fail_on_error: bool = False
 

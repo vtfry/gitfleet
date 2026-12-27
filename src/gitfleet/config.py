@@ -311,6 +311,19 @@ def _parse_pinned_repo(
     )
 
 
+def _parse_str_list(raw: Any, field_name: str, context: str) -> tuple[str, ...]:
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        raise ConfigError(f"{context}: '{field_name}' must be a list of strings")
+    items: list[str] = []
+    for idx, item in enumerate(raw):
+        if not isinstance(item, str) or not item.strip():
+            raise ConfigError(f"{context}: '{field_name}[{idx}]' must be a non-empty string")
+        items.append(item.strip())
+    return tuple(items)
+
+
 def _parse_hook_command(raw: Any, field_name: str, context: str) -> tuple[str, ...]:
     if raw is None:
         return ()
@@ -333,6 +346,9 @@ def _parse_hooks(raw_hooks: Any) -> HooksConfig:
 
     post_host = _parse_hook_command(raw_hooks.get("post_host"), "post_host", context)
     post_sync = _parse_hook_command(raw_hooks.get("post_sync"), "post_sync", context)
+    plugins = _parse_str_list(raw_hooks.get("plugins"), "plugins", context)
+    order = _parse_str_list(raw_hooks.get("order"), "order", context)
+    disabled = _parse_str_list(raw_hooks.get("disabled"), "disabled", context)
 
     raw_timeout = raw_hooks.get("timeout")
     timeout = (
@@ -348,6 +364,9 @@ def _parse_hooks(raw_hooks: Any) -> HooksConfig:
     return HooksConfig(
         post_host=post_host,
         post_sync=post_sync,
+        plugins=plugins,
+        order=order,
+        disabled=disabled,
         timeout=timeout,
         fail_on_error=fail_on_error,
     )

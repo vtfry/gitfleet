@@ -159,6 +159,141 @@ class HooksAndRegistrySchemaTests(unittest.TestCase):
             with self.assertRaises(RegistryError):
                 HostRegistry.load(bad_path, host_cfg)
 
+    def test_load_config_parses_hook_plugins_order_and_disabled(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "gitfleet.toml"
+            cfg_path.write_text(
+                "[hooks]\n"
+                'plugins = ["scripts/alpha.py", "beta=scripts/beta.py"]\n'
+                'order = ["beta", "post_sync", "alpha"]\n'
+                'disabled = ["legacy-plugin"]\n',
+                encoding="utf-8",
+            )
+            cfg = load_config(cfg_path)
+            self.assertEqual(cfg.hooks.plugins, ("scripts/alpha.py", "beta=scripts/beta.py"))
+            self.assertEqual(cfg.hooks.order, ("beta", "post_sync", "alpha"))
+            self.assertEqual(cfg.hooks.disabled, ("legacy-plugin",))
+
+            bad_cfg = Path(tmp) / "bad.toml"
+            bad_cfg.write_text('[hooks]\nplugins = "scripts/alpha.py"\n', encoding="utf-8")
+            with self.assertRaises(ConfigError):
+                load_config(bad_cfg)
+
+    def test_run_hook_executes_local_plugins_in_order_and_skips_disabled(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            trace_file = root / "trace.txt"
+            scripts_dir = root / "scripts"
+            scripts_dir.mkdir()
+
+            (scripts_dir / "first.py").write_text(
+                "import pathlib\n"
+                "def on_hook(ctx):\n"
+                f"    p = pathlib.Path({str(trace_file)!r})\n"
+                "    prev = p.read_text(encoding='utf-8') if p.exists() else ''\n"
+                "    p.write_text(prev + f'first:{ctx.event}\\n', encoding='utf-8')\n",
+                encoding="utf-8",
+            )
+            (scripts_dir / "second.py").write_text(
+                "import pathlib\n"
+                "class CustomPlugin:\n"
+                "    def on_hook(self, ctx):\n"
+                f"        p = pathlib.Path({str(trace_file)!r})\n"
+                "        prev = p.read_text(encoding='utf-8') if p.exists() else ''\n"
+                "        p.write_text(prev + f'second:{ctx.event}\\n', encoding='utf-8')\n"
+                "hook = CustomPlugin()\n",
+                encoding="utf-8",
+            )
+            (scripts_dir / "muted.py").write_text(
+                "def on_hook(ctx):\n    raise AssertionError('disabled plugin must not run')\n",
+                encoding="utf-8",
+            )
+            cmd_script = scripts_dir / "cmd.py"
+            cmd_script.write_text(
+                "import os, pathlib\n"
+                f"p = pathlib.Path({str(trace_file)!r})\n"
+                "prev = p.read_text(encoding='utf-8') if p.exists() else ''\n"
+                "p.write_text(prev + f\"cmd:{os.environ['GITFLEET_HOOK_EVENT']}\\n\", "
+                "encoding='utf-8')\n",
+                encoding="utf-8",
+            )
+
+            hooks_cfg = HooksConfig(
+                post_sync=(sys.executable, str(cmd_script)),
+                plugins=("scripts/first.py", "second=scripts/second.py", "scripts/muted.py"),
+                order=("second", "post_sync", "first"),
+                disabled=("muted",),
+            )
+            ctx = HookContext(
+                event="post_sync",
+                target_root=root / "repos",
+                registry_dir=root / "reg",
+                config_path=root / "gitfleet.toml",
+            )
+            res = run_hook(hooks_cfg, ctx)
+            self.assertTrue(res.executed)
+            self.assertTrue(res.ok)
+            self.assertEqual(
+                trace_file.read_text(encoding="utf-8").splitlines(),
+                ["second:post_sync", "cmd:post_sync", "first:post_sync"],
+            )
+
+    def test_entry_point_plugin_and_cli_sync_without_external_commands(self) -> None:
+        from importlib.metadata import EntryPoint
+
+        seen_events: list[str] = []
+
+        def ep_handler(ctx: HookContext) -> None:
+            seen_events.append(f"{ctx.event}:{ctx.host or '*'}")
+
+        ep = EntryPoint(
+            name="audit-ep",
+            value="dummy_mod:ep_handler",
+            group="gitfleet.hooks",
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg_path = root / "gitfleet.toml"
+            cfg_path.write_text(
+                f'target_root = "{(root / "repos").as_posix()}"\n'
+                f'registry_dir = "{(root / "reg").as_posix()}"\n\n'
+                "[[hosts]]\n"
+                'host = "github.com"\n'
+                'provider = "github"\n',
+                encoding="utf-8",
+            )
+
+            class FakeProvider:
+                def fetch_repos(self) -> list[RepoMeta]:
+                    return []
+
+            with (
+                patch("gitfleet.providers.create_provider", return_value=FakeProvider()),
+                patch("importlib.metadata.entry_points", return_value=[ep]),
+                patch.object(EntryPoint, "load", return_value=ep_handler),
+            ):
+                code = cli_main(["sync", "-c", str(cfg_path), "--metadata-only"])
+
+            self.assertEqual(code, 0)
+            self.assertEqual(seen_events, ["post_host:github.com", "post_sync:*"])
+
+            # Failing plugin sets exit code 1 when fail_on_error = true
+            def broken_handler(ctx: HookContext) -> None:
+                raise RuntimeError("plugin boom")
+
+            cfg_path.write_text(
+                cfg_path.read_text(encoding="utf-8") + "\n[hooks]\nfail_on_error = true\n",
+                encoding="utf-8",
+            )
+            with (
+                patch("gitfleet.providers.create_provider", return_value=FakeProvider()),
+                patch("importlib.metadata.entry_points", return_value=[ep]),
+                patch.object(EntryPoint, "load", return_value=broken_handler),
+            ):
+                err_code = cli_main(["sync", "-c", str(cfg_path), "--metadata-only"])
+            self.assertEqual(err_code, 1)
+
 
 if __name__ == "__main__":
     unittest.main()
