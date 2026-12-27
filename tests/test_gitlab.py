@@ -327,6 +327,62 @@ class GitLabProviderTests(unittest.TestCase):
             GitLabProvider(cfg).fetch_repos()
         self.assertIn("HTTP connection error", str(reset_ctx.exception))
 
+    def test_fetch_repo_returns_single_project_including_subgroups(self) -> None:
+        cfg = HostConfig(
+            host="gitlab.example.org",
+            provider="gitlab",
+            token_env="MISSING_GITLAB_TOKEN",
+            api_url="https://gitlab.example.org/api/v4",
+        )
+        seen_urls: list[str] = []
+
+        def fake_urlopen(request: Any, timeout: float = 30.0) -> _FakeHTTPResponse:
+            seen_urls.append(request.full_url)
+            self.assertNotIn("Private-token", request.headers)
+            return _FakeHTTPResponse(
+                _sample_project(
+                    77,
+                    "infra",
+                    namespace="acme-org/platform/core",
+                    visibility="public",
+                )
+            )
+
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch("gitfleet.providers._http.urlopen", side_effect=fake_urlopen),
+        ):
+            repo = GitLabProvider(cfg).fetch_repo("/acme-org/platform/core/infra/")
+
+        self.assertEqual(
+            seen_urls,
+            [
+                "https://gitlab.example.org/api/v4/projects/acme-org%2Fplatform%2Fcore%2Finfra",
+            ],
+        )
+        self.assertEqual(repo.remote_id, "77")
+        self.assertEqual(repo.full_name, "acme-org/platform/core/infra")
+
+    def test_fetch_repo_validates_full_name_and_payload_type(self) -> None:
+        cfg = HostConfig(
+            host="gitlab.com",
+            provider="gitlab",
+            token_env="MISSING_GITLAB_TOKEN",
+            api_url="https://gitlab.com/api/v4",
+        )
+
+        with self.assertRaises(ProviderError) as invalid_ctx:
+            GitLabProvider(cfg).fetch_repo("single-segment")
+        self.assertIn("Invalid GitLab project full_name", str(invalid_ctx.exception))
+
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch("gitfleet.providers._http.urlopen", return_value=_FakeHTTPResponse([])),
+            self.assertRaises(ProviderError) as type_ctx,
+        ):
+            GitLabProvider(cfg).fetch_repo("acme-org/service")
+        self.assertIn("Expected JSON object", str(type_ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

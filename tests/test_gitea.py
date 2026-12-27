@@ -209,7 +209,7 @@ class GiteaProviderTests(unittest.TestCase):
             host="codeberg.org",
             provider="forgejo",
             token_env="FORGEJO_TOKEN",
-            api_url="https://codeberg.org",
+            api_url="https://codeberg.org/api/v1",
         )
         err_stream = io.BytesIO(b'{"message": "token does not have required scope"}')
         http_err = HTTPError(
@@ -289,6 +289,50 @@ class GiteaProviderTests(unittest.TestCase):
         ):
             GiteaProvider(cfg).fetch_repos()
         self.assertIn("HTTP connection error", str(reset_ctx.exception))
+
+    def test_fetch_repo_returns_single_repository(self) -> None:
+        cfg = HostConfig(
+            host="codeberg.org",
+            provider="forgejo",
+            token_env="MISSING_FORGEJO_TOKEN",
+            api_url="https://codeberg.org/api/v1",
+        )
+        seen_urls: list[str] = []
+
+        def fake_urlopen(request: Any, timeout: float = 30.0) -> _FakeHTTPResponse:
+            seen_urls.append(request.full_url)
+            self.assertNotIn("Authorization", request.headers)
+            return _FakeHTTPResponse(_sample_repo(15, "dotforge", owner="alice"))
+
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch("gitfleet.providers._http.urlopen", side_effect=fake_urlopen),
+        ):
+            repo = GiteaProvider(cfg).fetch_repo("/alice/dotforge/")
+
+        self.assertEqual(seen_urls, ["https://codeberg.org/api/v1/repos/alice/dotforge"])
+        self.assertEqual(repo.remote_id, "15")
+        self.assertEqual(repo.full_name, "alice/dotforge")
+
+    def test_fetch_repo_validates_full_name_and_payload_type(self) -> None:
+        cfg = HostConfig(
+            host="codeberg.org",
+            provider="forgejo",
+            token_env="MISSING_FORGEJO_TOKEN",
+            api_url="https://codeberg.org/api/v1",
+        )
+
+        with self.assertRaises(ProviderError) as invalid_ctx:
+            GiteaProvider(cfg).fetch_repo("only-owner")
+        self.assertIn("Invalid Gitea/Forgejo repository full_name", str(invalid_ctx.exception))
+
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch("gitfleet.providers._http.urlopen", return_value=_FakeHTTPResponse([])),
+            self.assertRaises(ProviderError) as type_ctx,
+        ):
+            GiteaProvider(cfg).fetch_repo("alice/dotforge")
+        self.assertIn("Expected JSON object", str(type_ctx.exception))
 
 
 if __name__ == "__main__":

@@ -21,3 +21,6 @@ class GitProvider(Protocol):
 
     def fetch_repos(self) -> list[RepoMeta]:
         """Fetch repository metadata from the remote hosting service."""
+
+    def fetch_repo(self, full_name: str) -> RepoMeta:
+        """Fetch metadata for a single repository by its full name."""

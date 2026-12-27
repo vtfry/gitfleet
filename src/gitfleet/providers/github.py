@@ -10,6 +10,7 @@ from gitfleet.models import HostConfig, RepoMeta
 from gitfleet.providers._http import (
     DEFAULT_TIMEOUT,
     extract_next_url,
+    fetch_json_object,
     fetch_json_page,
 )
 from gitfleet.providers.base import ProviderError
@@ -93,7 +94,7 @@ class GitHubProvider:
         )
         return f"{base}/user/repos?{params}"
 
-    def _request_page(self, url: str) -> tuple[list[dict[str, Any]], str | None]:
+    def _build_headers(self) -> dict[str, str]:
         headers: dict[str, str] = {
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
@@ -101,10 +102,12 @@ class GitHubProvider:
         }
         if self._token:
             headers["Authorization"] = f"Bearer {self._token}"
+        return headers
 
+    def _request_page(self, url: str) -> tuple[list[dict[str, Any]], str | None]:
         items, resp_headers = fetch_json_page(
             url,
-            headers=headers,
+            headers=self._build_headers(),
             expected_origin=self._expected_origin,
             host=self._cfg.host,
             provider_label="GitHub",
@@ -133,3 +136,26 @@ class GitHubProvider:
                 results.append(meta)
 
         return results
+
+    def fetch_repo(self, full_name: str) -> RepoMeta:
+        """Fetch metadata for a single repository by its 'owner/repo' name.
+
+        Raises:
+            ProviderError: If full_name is invalid or the API request fails.
+        """
+        parts = [part for part in full_name.strip("/").split("/") if part]
+        if len(parts) != 2:
+            raise ProviderError(
+                f"Invalid GitHub repository full_name '{full_name}': expected 'owner/repo'."
+            )
+        encoded_path = "/".join(quote(part, safe="") for part in parts)
+        url = f"{self._cfg.api_url.rstrip('/')}/repos/{encoded_path}"
+        raw, _ = fetch_json_object(
+            url,
+            headers=self._build_headers(),
+            expected_origin=self._expected_origin,
+            host=self._cfg.host,
+            provider_label="GitHub",
+            timeout=self._timeout,
+        )
+        return _parse_repo_item(raw)

@@ -17,6 +17,7 @@ from gitfleet.providers.base import ProviderError
 __all__ = (
     "DEFAULT_TIMEOUT",
     "extract_next_url",
+    "fetch_json_object",
     "fetch_json_page",
     "validate_page_url",
 )
@@ -52,7 +53,7 @@ def _extract_http_error_detail(exc: HTTPError) -> str:
     return ""
 
 
-def fetch_json_page(
+def _request_json_payload(
     url: str,
     *,
     headers: Mapping[str, str],
@@ -60,14 +61,8 @@ def fetch_json_page(
     host: str,
     provider_label: str,
     timeout: float = DEFAULT_TIMEOUT,
-    item_label: str = "repository",
     on_http_error: Callable[[HTTPError], None] | None = None,
-) -> tuple[list[dict[str, Any]], Mapping[str, str]]:
-    """Fetch a JSON array page over HTTP GET and return parsed items with response headers.
-
-    Raises:
-        ProviderError: If origin validation fails, the request errors, or JSON is invalid.
-    """
+) -> tuple[Any, Mapping[str, str]]:
     validate_page_url(url, expected_origin, host)
     request = Request(url, headers=dict(headers), method="GET")
 
@@ -97,6 +92,63 @@ def fetch_json_page(
     except json.JSONDecodeError as exc:
         raise ProviderError(f"Invalid JSON returned by {host}: {exc}") from exc
 
+    return payload, resp_headers
+
+
+def fetch_json_object(
+    url: str,
+    *,
+    headers: Mapping[str, str],
+    expected_origin: tuple[str, str],
+    host: str,
+    provider_label: str,
+    timeout: float = DEFAULT_TIMEOUT,
+    on_http_error: Callable[[HTTPError], None] | None = None,
+) -> tuple[dict[str, Any], Mapping[str, str]]:
+    """Fetch a single JSON object over HTTP GET and return it with response headers.
+
+    Raises:
+        ProviderError: If origin validation fails, the request errors, or JSON is invalid.
+    """
+    payload, resp_headers = _request_json_payload(
+        url,
+        headers=headers,
+        expected_origin=expected_origin,
+        host=host,
+        provider_label=provider_label,
+        timeout=timeout,
+        on_http_error=on_http_error,
+    )
+    if not isinstance(payload, dict):
+        raise ProviderError(f"Expected JSON object from {host}, got {type(payload).__name__}")
+    return payload, resp_headers
+
+
+def fetch_json_page(
+    url: str,
+    *,
+    headers: Mapping[str, str],
+    expected_origin: tuple[str, str],
+    host: str,
+    provider_label: str,
+    timeout: float = DEFAULT_TIMEOUT,
+    item_label: str = "repository",
+    on_http_error: Callable[[HTTPError], None] | None = None,
+) -> tuple[list[dict[str, Any]], Mapping[str, str]]:
+    """Fetch a JSON array page over HTTP GET and return parsed items with response headers.
+
+    Raises:
+        ProviderError: If origin validation fails, the request errors, or JSON is invalid.
+    """
+    payload, resp_headers = _request_json_payload(
+        url,
+        headers=headers,
+        expected_origin=expected_origin,
+        host=host,
+        provider_label=provider_label,
+        timeout=timeout,
+        on_http_error=on_http_error,
+    )
     if not isinstance(payload, list):
         raise ProviderError(f"Expected JSON array from {host}, got {type(payload).__name__}")
 

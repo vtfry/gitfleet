@@ -237,6 +237,49 @@ class GitHubProviderTests(unittest.TestCase):
             GitHubProvider(cfg).fetch_repos()
         self.assertIn("HTTP connection error", str(os_ctx.exception))
 
+    def test_fetch_repo_returns_single_repository(self) -> None:
+        cfg = HostConfig(
+            host="github.com",
+            provider="github",
+            token_env="MISSING_GH_TOKEN",
+            api_url="https://api.github.com",
+        )
+        captured_urls: list[str] = []
+
+        def fake_urlopen(request: object, timeout: float = 30.0) -> _FakeHTTPResponse:
+            captured_urls.append(request.full_url)
+            self.assertNotIn("Authorization", dict(request.headers))
+            return _FakeHTTPResponse(_sample_repo_payload(42, "octocat", owner="octocat"))
+
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch("gitfleet.providers._http.urlopen", side_effect=fake_urlopen),
+        ):
+            repo = GitHubProvider(cfg).fetch_repo("/octocat/octocat/")
+
+        self.assertEqual(captured_urls, ["https://api.github.com/repos/octocat/octocat"])
+        self.assertEqual(repo.remote_id, "42")
+        self.assertEqual(repo.full_name, "octocat/octocat")
+
+    def test_fetch_repo_validates_full_name_and_payload_type(self) -> None:
+        cfg = HostConfig(
+            host="github.com",
+            provider="github",
+            token_env="MISSING_GH_TOKEN",
+        )
+
+        with self.assertRaises(ProviderError) as invalid_ctx:
+            GitHubProvider(cfg).fetch_repo("only-owner")
+        self.assertIn("Invalid GitHub repository full_name", str(invalid_ctx.exception))
+
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch("gitfleet.providers._http.urlopen", return_value=_FakeHTTPResponse([])),
+            self.assertRaises(ProviderError) as type_ctx,
+        ):
+            GitHubProvider(cfg).fetch_repo("octocat/octocat")
+        self.assertIn("Expected JSON object", str(type_ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

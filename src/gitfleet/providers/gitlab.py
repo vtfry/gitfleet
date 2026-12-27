@@ -11,6 +11,7 @@ from gitfleet.models import HostConfig, RepoMeta
 from gitfleet.providers._http import (
     DEFAULT_TIMEOUT,
     extract_next_url,
+    fetch_json_object,
     fetch_json_page,
 )
 from gitfleet.providers.base import ProviderError
@@ -116,25 +117,27 @@ class GitLabProvider:
         )
         return f"{base}/projects?{params}"
 
-    def _request_page(
-        self,
-        url: str,
-        allow_404: bool = False,
-    ) -> tuple[list[dict[str, Any]], str | None, str | None]:
+    def _build_headers(self) -> dict[str, str]:
         headers: dict[str, str] = {
             "Accept": "application/json",
             "User-Agent": "gitfleet",
         }
         if self._token:
             headers["PRIVATE-TOKEN"] = self._token
+        return headers
 
+    def _request_page(
+        self,
+        url: str,
+        allow_404: bool = False,
+    ) -> tuple[list[dict[str, Any]], str | None, str | None]:
         def _handle_http_error(exc: HTTPError) -> None:
             if exc.code == 404 and allow_404:
                 raise _OwnerNotFoundError(f"GitLab owner not found at {url}") from exc
 
         items, resp_headers = fetch_json_page(
             url,
-            headers=headers,
+            headers=self._build_headers(),
             expected_origin=self._expected_origin,
             host=self._cfg.host,
             provider_label="GitLab",
@@ -198,3 +201,27 @@ class GitLabProvider:
                 return self._fetch_paginated(owner_kind="groups")
 
         return self._fetch_paginated()
+
+    def fetch_repo(self, full_name: str) -> RepoMeta:
+        """Fetch metadata for a single project by its 'namespace/project' path.
+
+        Raises:
+            ProviderError: If full_name is invalid or the API request fails.
+        """
+        parts = [part for part in full_name.strip("/").split("/") if part]
+        if len(parts) < 2:
+            raise ProviderError(
+                f"Invalid GitLab project full_name '{full_name}': expected 'namespace/project'."
+            )
+        normalized = "/".join(parts)
+        encoded_path = quote(normalized, safe="")
+        url = f"{self._cfg.api_url.rstrip('/')}/projects/{encoded_path}"
+        raw, _ = fetch_json_object(
+            url,
+            headers=self._build_headers(),
+            expected_origin=self._expected_origin,
+            host=self._cfg.host,
+            provider_label="GitLab",
+            timeout=self._timeout,
+        )
+        return _parse_repo_item(raw)
