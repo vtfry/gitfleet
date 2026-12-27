@@ -479,7 +479,7 @@ class SyncEngineTests(unittest.TestCase):
         self.assertIn("42", healthy_reg.records)
 
     def test_cli_sync_aborts_when_process_lock_is_held(self) -> None:
-        from gitfleet.cli import main
+        from gitfleet.cli import ExitCode, main
         from gitfleet.lock import DEFAULT_LOCK_FILENAME, ProcessLock
 
         cfg_path = Path(self._tmp.name) / "config.toml"
@@ -499,7 +499,8 @@ class SyncEngineTests(unittest.TestCase):
         ):
             code = main(["sync", "-c", str(cfg_path)])
 
-        self.assertEqual(code, 1)
+        self.assertEqual(code, ExitCode.LOCKED)
+        self.assertEqual(code, 3)
         self.assertIn("lock is held by another process", stderr_buf.getvalue())
 
     def test_missing_git_executable_fails_fast_without_spawning_workers(self) -> None:

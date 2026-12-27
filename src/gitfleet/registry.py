@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import tempfile
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
+from gitfleet._ansi import colorize_status
 from gitfleet.models import (
     VALID_POLICIES,
     HostConfig,
@@ -243,18 +245,29 @@ def _matches_filters(
     return True
 
 
-def _format_table(rows: list[list[str]], headers: list[str]) -> str:
+def _format_table(
+    rows: list[list[str]],
+    headers: list[str],
+    *,
+    status_col: int | None = None,
+) -> str:
     widths = [len(h) for h in headers]
     for row in rows:
         for idx, cell in enumerate(row):
             if len(cell) > widths[idx]:
                 widths[idx] = len(cell)
 
-    def fmt_row(values: list[str]) -> str:
-        return "  ".join(val.ljust(widths[idx]) for idx, val in enumerate(values)).rstrip()
+    def fmt_row(values: list[str], *, colorize: bool = False) -> str:
+        cells: list[str] = []
+        for idx, val in enumerate(values):
+            padded = val.ljust(widths[idx])
+            if colorize and status_col is not None and idx == status_col:
+                padded = colorize_status(val, stream=sys.stdout, label=padded)
+            cells.append(padded)
+        return "  ".join(cells).rstrip()
 
     lines = [fmt_row(headers), fmt_row(["-" * w for w in widths])]
-    lines.extend(fmt_row(row) for row in rows)
+    lines.extend(fmt_row(row, colorize=True) for row in rows)
     return "\n".join(lines)
 
 
@@ -325,7 +338,7 @@ def render_repo_list(
             ]
         )
 
-    print(_format_table(rows, headers))
+    print(_format_table(rows, headers, status_col=headers.index("STATUS")))
 
 
 def set_repo_policy(

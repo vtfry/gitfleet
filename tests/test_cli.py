@@ -169,7 +169,7 @@ class CliParserTests(unittest.TestCase):
             self.assertEqual(list_args.output_format, fmt)
 
     def test_sync_verbose_and_quiet_are_mutually_exclusive(self) -> None:
-        from gitfleet.cli import main
+        from gitfleet.cli import ExitCode, main
 
         for argv in (
             ["sync", "-v", "-q"],
@@ -180,7 +180,8 @@ class CliParserTests(unittest.TestCase):
             err = io.StringIO()
             with patch("sys.stdout", out), patch("sys.stderr", err):
                 code = main(argv)
-            self.assertEqual(code, 1)
+            self.assertEqual(code, ExitCode.USAGE_OR_CONFIG_ERROR)
+            self.assertEqual(code, 2)
             self.assertEqual(out.getvalue(), "")
             self.assertIn("mutually exclusive", err.getvalue())
 
@@ -250,6 +251,36 @@ class CliParserTests(unittest.TestCase):
             self.assertEqual(list_code, 0)
             expected = str((target_root / "github.com" / "alice" / "demo").resolve())
             self.assertEqual(list_out.getvalue().strip(), expected)
+
+    def test_exit_code_enum_and_status_ansi_colors(self) -> None:
+        import os
+
+        from gitfleet._ansi import colorize_status
+        from gitfleet.cli import ExitCode
+
+        self.assertEqual(int(ExitCode.OK), 0)
+        self.assertEqual(int(ExitCode.SYNC_ERROR), 1)
+        self.assertEqual(int(ExitCode.USAGE_OR_CONFIG_ERROR), 2)
+        self.assertEqual(int(ExitCode.LOCKED), 3)
+        self.assertEqual(int(ExitCode.INTERRUPTED), 130)
+
+        class _TtyStream(io.StringIO):
+            def isatty(self) -> bool:
+                return True
+
+        tty_stream = _TtyStream()
+        non_tty_stream = io.StringIO()
+
+        with patch.dict(os.environ, {}, clear=True):
+            colored = colorize_status("cloned", stream=tty_stream)
+            self.assertIn("\033[32mcloned\033[0m", colored)
+            self.assertEqual(colorize_status("cloned", stream=non_tty_stream), "cloned")
+
+        with patch.dict(os.environ, {"NO_COLOR": "1"}, clear=True):
+            self.assertEqual(colorize_status("error", stream=tty_stream), "error")
+
+        with patch.dict(os.environ, {"TERM": "dumb"}, clear=True):
+            self.assertEqual(colorize_status("updated", stream=tty_stream), "updated")
 
 
 if __name__ == "__main__":

@@ -5,10 +5,27 @@ from __future__ import annotations
 import argparse
 import math
 import sys
+from enum import IntEnum
 from pathlib import Path
 
 from gitfleet import __version__
 from gitfleet.models import VALID_STATUSES
+
+__all__ = (
+    "ExitCode",
+    "build_parser",
+    "main",
+)
+
+
+class ExitCode(IntEnum):
+    """Process exit status codes returned by the gitfleet CLI."""
+
+    OK = 0
+    SYNC_ERROR = 1
+    USAGE_OR_CONFIG_ERROR = 2
+    LOCKED = 3
+    INTERRUPTED = 130
 
 
 def _parse_cli_timeout(raw: str) -> float:
@@ -258,13 +275,13 @@ def cmd_sync(args: argparse.Namespace) -> int:
             msg = f"no matching host configuration found for {cfg.host_filter!r}"
             log.error("Sync aborted: %s", msg)
             print(f"Error: {msg}", file=sys.stderr)
-            return 2
+            return ExitCode.USAGE_OR_CONFIG_ERROR
 
         lock_ctx = (
             nullcontext() if args.dry_run else ProcessLock(cfg.registry_dir / DEFAULT_LOCK_FILENAME)
         )
 
-        exit_code = 0
+        exit_code = ExitCode.OK
         matched_any_repo = False
         host_errors: list[tuple[str, str]] = []
         total_changed_repos = 0
@@ -289,7 +306,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
                         )
                     except (ProviderError, RegistryError, OSError) as exc:
                         host_errors.append((host_cfg.host, str(exc)))
-                        exit_code = 1
+                        exit_code = ExitCode.SYNC_ERROR
                         log.error("[%s] Host error: %s", host_cfg.host, exc)
                         print(f"[{host_cfg.host}] host error: {exc}", file=sys.stderr)
                         continue
@@ -321,11 +338,11 @@ def cmd_sync(args: argparse.Namespace) -> int:
                             )
 
                             if host_has_errors:
-                                exit_code = 1
+                                exit_code = ExitCode.SYNC_ERROR
                     except (RegistryError, OSError) as exc:
                         host_has_errors = True
                         host_errors.append((host_cfg.host, str(exc)))
-                        exit_code = 1
+                        exit_code = ExitCode.SYNC_ERROR
                         log.error("[%s] Host sync error: %s", host_cfg.host, exc)
                         print(f"[{host_cfg.host}] host error: {exc}", file=sys.stderr)
                     finally:
@@ -337,7 +354,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
                             except (RegistryError, OSError) as exc:
                                 host_has_errors = True
                                 host_errors.append((host_cfg.host, str(exc)))
-                                exit_code = 1
+                                exit_code = ExitCode.SYNC_ERROR
                                 log.error("[%s] Registry save error: %s", host_cfg.host, exc)
                                 print(
                                     f"[{host_cfg.host}] registry save error: {exc}",
@@ -370,7 +387,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
                             verbose=effective_verbose,
                         )
                         if not hook_res.ok and cfg.hooks.fail_on_error:
-                            exit_code = 1
+                            exit_code = ExitCode.SYNC_ERROR
         except KeyboardInterrupt:
             log.warning("Sync interrupted by user (KeyboardInterrupt)")
             raise
@@ -386,7 +403,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
         if args.repo is not None and not matched_any_repo:
             log.error("Repository %r not found in registries", args.repo)
             print(f"Error: repository {args.repo!r} not found in registries.", file=sys.stderr)
-            exit_code = 1
+            exit_code = ExitCode.SYNC_ERROR
 
         if hooks_enabled and cfg.hooks.post_sync:
             hook_res = run_hook(
@@ -399,13 +416,13 @@ def cmd_sync(args: argparse.Namespace) -> int:
                     metadata_only=args.metadata_only,
                     hosts=tuple(h.host for h in hosts),
                     changed_repos=total_changed_repos,
-                    has_errors=exit_code != 0,
-                    exit_code=exit_code,
+                    has_errors=exit_code != ExitCode.OK,
+                    exit_code=int(exit_code),
                 ),
                 verbose=effective_verbose,
             )
             if not hook_res.ok and cfg.hooks.fail_on_error:
-                exit_code = 1
+                exit_code = ExitCode.SYNC_ERROR
 
         log.info("Finished sync (exit_code=%d)", exit_code)
         return exit_code
@@ -426,7 +443,7 @@ def cmd_list(args: argparse.Namespace) -> int:
         output_format=args.output_format,
         target_root=cfg.target_root,
     )
-    return 0
+    return ExitCode.OK
 
 
 def cmd_policy(args: argparse.Namespace) -> int:
@@ -442,9 +459,9 @@ def cmd_policy(args: argparse.Namespace) -> int:
     )
     if not updated:
         print(f"Error: repository {args.target!r} not found in registries.", file=sys.stderr)
-        return 1
+        return ExitCode.SYNC_ERROR
     print(f"[OK] {args.target} -> sync_policy={args.value}")
-    return 0
+    return ExitCode.OK
 
 
 def cmd_status(args: argparse.Namespace) -> int:
@@ -454,7 +471,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     cfg = _resolve_cli_config(args)
     registries = load_all_registries(cfg.registry_dir, host_filter=cfg.host_filter)
     render_status_summary(registries)
-    return 0
+    return ExitCode.OK
 
 
 def _apply_shared_defaults(args: argparse.Namespace) -> argparse.Namespace:
@@ -474,9 +491,11 @@ def main(argv: list[str] | None = None) -> int:
     """CLI entrypoint registered in pyproject.toml.
 
     Returns:
-        Exit status code (0 on success, 1 on runtime error, 2 on bad CLI/host
-        arguments, 130 on keyboard interrupt).
+        Exit status code from ``ExitCode``.
     """
+    from gitfleet.config import ConfigError
+    from gitfleet.lock import LockError
+
     parser = build_parser()
     args = _apply_shared_defaults(parser.parse_args(argv))
 
@@ -490,10 +509,16 @@ def main(argv: list[str] | None = None) -> int:
         return handlers[args.command](args)
     except KeyboardInterrupt:
         print("\nInterrupted.", file=sys.stderr)
-        return 130
+        return ExitCode.INTERRUPTED
+    except LockError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return ExitCode.LOCKED
+    except (ConfigError, ValueError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return ExitCode.USAGE_OR_CONFIG_ERROR
     except Exception as exc:
         print(f"Error: {exc}", file=sys.stderr)
-        return 1
+        return ExitCode.SYNC_ERROR
 
 
 if __name__ == "__main__":

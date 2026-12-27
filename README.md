@@ -148,6 +148,20 @@ Display aggregated counts per host (`TOTAL`, `SYNC`, `MIRROR`, `IGNORE`, `ARCHIV
 uv run gitfleet status
 ```
 
+Status labels in `sync` progress output and `list` tables are highlighted with ANSI colors when `stdout`/`stderr` is attached to a TTY. Set `NO_COLOR=1` (or `TERM=dumb`) to disable color sequences.
+
+### Exit Codes
+
+`gitfleet` returns deterministic exit codes (`gitfleet.cli.ExitCode`) for scripting, cron jobs, and CI pipelines:
+
+| Code | Name | Meaning |
+| ---- | ---- | ------- |
+| `0` | `OK` | Operation completed without errors |
+| `1` | `SYNC_ERROR` | Runtime, provider, git, hook, or repository lookup error |
+| `2` | `USAGE_OR_CONFIG_ERROR` | Invalid CLI flags, configuration error, or unknown `--host` |
+| `3` | `LOCKED` | Another `gitfleet` process already holds `gitfleet.lock` |
+| `130` | `INTERRUPTED` | Interrupted by user (`KeyboardInterrupt` / `SIGINT`) |
+
 ## Lifecycle Hooks
 
 Configure external commands under `[hooks]` in TOML using argument arrays (`shell=False`) for cross-platform safety:
@@ -225,6 +239,7 @@ gitfleet/
 |-- src/
 |   `-- gitfleet/
 |       |-- __init__.py
+|       |-- _ansi.py
 |       |-- cli.py
 |       |-- config.py
 |       |-- hooks.py

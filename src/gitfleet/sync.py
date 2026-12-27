@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 from pathlib import Path
 
+from gitfleet._ansi import colorize_status
 from gitfleet.log import get_logger
 from gitfleet.models import DEFAULT_GIT_TIMEOUT, HostConfig, RepoRecord, SyncStatus
 from gitfleet.registry import HostRegistry
@@ -256,11 +257,12 @@ def sync_host_repos(
 
     if shutil.which("git") is None:
         detail = "git executable not found in PATH"
+        err_label = colorize_status("error", stream=sys.stderr)
         for rec in candidates:
             rec.last_sync_status = "error"
             log.error("[%s] error: %s (%s)", host_cfg.host, rec.full_name, detail)
             print(
-                f"[{host_cfg.host}] error: {rec.full_name} ({detail})",
+                f"[{host_cfg.host}] {err_label}: {rec.full_name} ({detail})",
                 file=sys.stderr,
             )
         return True
@@ -296,15 +298,17 @@ def sync_host_repos(
                 log.info("[%s] %s: %s (%s)", host_cfg.host, status, rec.full_name, detail)
 
             if status == "error":
+                styled_status = colorize_status(status, stream=sys.stderr)
                 with print_lock:
                     print(
-                        f"[{host_cfg.host}] {status}: {rec.full_name} ({detail})",
+                        f"[{host_cfg.host}] {styled_status}: {rec.full_name} ({detail})",
                         file=sys.stderr,
                     )
             elif not quiet and (show_verbose or status in {"cloned", "updated", "dirty_skipped"}):
+                styled_status = colorize_status(status, stream=sys.stdout)
                 with print_lock:
                     print(
-                        f"[{host_cfg.host}] {status}: {rec.full_name} ({detail})",
+                        f"[{host_cfg.host}] {styled_status}: {rec.full_name} ({detail})",
                         file=sys.stdout,
                     )
     except KeyboardInterrupt:
