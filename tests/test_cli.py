@@ -106,6 +106,10 @@ class CliParserTests(unittest.TestCase):
                 ["sync", "--workers", "0"],
                 ["sync", "--workers", "-2"],
                 ["sync", "--workers", "abc"],
+                ["sync", "--max-retries", "-1"],
+                ["sync", "--max-retries", "abc"],
+                ["sync", "--retry-backoff", "-0.5"],
+                ["sync", "--retry-backoff", "inf"],
             ):
                 with self.assertRaises(SystemExit):
                     parser.parse_args(bad_args)
@@ -133,12 +137,19 @@ class CliParserTests(unittest.TestCase):
                 newline="\n",
             )
 
-            args = _parse(["sync", "--workers", "6"])
+            args = _parse(
+                ["sync", "--workers", "6", "--max-retries", "0", "--retry-backoff", "2.5"]
+            )
             with (
                 patch("pathlib.Path.cwd", return_value=work_dir),
                 patch.dict(
                     os.environ,
-                    {"GITFLEET_HOST": "github.com", "GITFLEET_VERBOSE": "1"},
+                    {
+                        "GITFLEET_HOST": "github.com",
+                        "GITFLEET_VERBOSE": "1",
+                        "GITFLEET_MAX_RETRIES": "5",
+                        "GITFLEET_RETRY_BACKOFF": "1.0",
+                    },
                     clear=False,
                 ),
             ):
@@ -147,6 +158,8 @@ class CliParserTests(unittest.TestCase):
             self.assertEqual(cfg.config_path, (local_dir / "gitfleet.toml").resolve())
             self.assertEqual(cfg.target_root, (work_dir / "repos").resolve())
             self.assertEqual(cfg.workers, 6)
+            self.assertEqual(cfg.max_retries, 0)
+            self.assertEqual(cfg.retry_backoff, 2.5)
             self.assertEqual(cfg.host_filter, "github.com")
             self.assertTrue(cfg.verbose)
 

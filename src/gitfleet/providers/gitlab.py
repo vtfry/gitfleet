@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 import os
+from http import HTTPStatus
 from typing import Any
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode, urlparse
 
-from gitfleet.models import HostConfig, RepoMeta
+from gitfleet.models import (
+    DEFAULT_MAX_RETRIES,
+    DEFAULT_RETRY_BACKOFF,
+    HostConfig,
+    RepoMeta,
+)
 from gitfleet.providers._http import (
     DEFAULT_TIMEOUT,
     extract_next_url,
@@ -77,10 +83,18 @@ class _OwnerNotFoundError(ProviderError):
 class GitLabProvider:
     """GitLab REST API v4 provider using Python standard library."""
 
-    def __init__(self, host_cfg: HostConfig, timeout: float = DEFAULT_TIMEOUT) -> None:
-        """Initialize the provider with host configuration and request timeout."""
+    def __init__(
+        self,
+        host_cfg: HostConfig,
+        timeout: float = DEFAULT_TIMEOUT,
+        max_retries: int = DEFAULT_MAX_RETRIES,
+        retry_backoff: float = DEFAULT_RETRY_BACKOFF,
+    ) -> None:
+        """Initialize the provider with host configuration and HTTP retry settings."""
         self._cfg = host_cfg
         self._timeout = timeout
+        self._max_retries = max_retries
+        self._retry_backoff = retry_backoff
         self._token = os.environ.get(host_cfg.token_env, "").strip()
         parsed_api = urlparse(host_cfg.api_url)
         self._expected_origin = (parsed_api.scheme, parsed_api.netloc)
@@ -132,7 +146,7 @@ class GitLabProvider:
         allow_404: bool = False,
     ) -> tuple[list[dict[str, Any]], str | None, str | None]:
         def _handle_http_error(exc: HTTPError) -> None:
-            if exc.code == 404 and allow_404:
+            if exc.code == HTTPStatus.NOT_FOUND and allow_404:
                 raise _OwnerNotFoundError(f"GitLab owner not found at {url}") from exc
 
         items, resp_headers = fetch_json_page(
@@ -142,6 +156,8 @@ class GitLabProvider:
             host=self._cfg.host,
             provider_label="GitLab",
             timeout=self._timeout,
+            max_retries=self._max_retries,
+            retry_backoff=self._retry_backoff,
             item_label="project",
             on_http_error=_handle_http_error if allow_404 else None,
         )
@@ -223,5 +239,7 @@ class GitLabProvider:
             host=self._cfg.host,
             provider_label="GitLab",
             timeout=self._timeout,
+            max_retries=self._max_retries,
+            retry_backoff=self._retry_backoff,
         )
         return _parse_repo_item(raw)

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Final
 
-from gitfleet.models import HostConfig
+from gitfleet.models import DEFAULT_MAX_RETRIES, DEFAULT_RETRY_BACKOFF, HostConfig
 from gitfleet.providers.base import GitProvider, ProviderError
 from gitfleet.providers.gitea import GiteaProvider
 from gitfleet.providers.github import GitHubProvider
@@ -34,7 +34,12 @@ _PROVIDER_REGISTRY: dict[str, ProviderFactory] = {
 SUPPORTED_PROVIDERS: Final[frozenset[str]] = frozenset(_PROVIDER_REGISTRY)
 
 
-def create_provider(host_cfg: HostConfig) -> GitProvider:
+def create_provider(
+    host_cfg: HostConfig,
+    *,
+    max_retries: int = DEFAULT_MAX_RETRIES,
+    retry_backoff: float = DEFAULT_RETRY_BACKOFF,
+) -> GitProvider:
     """Instantiate a GitProvider implementation matching host_cfg.provider.
 
     Raises:
@@ -47,5 +52,11 @@ def create_provider(host_cfg: HostConfig) -> GitProvider:
         raise ProviderError(
             f"Unsupported provider '{host_cfg.provider}' for host '{host_cfg.host}'. "
             f"Supported providers: {supported}"
+        )
+    if factory in {GiteaProvider, GitHubProvider, GitLabProvider}:
+        return factory(
+            host_cfg,
+            max_retries=max_retries,
+            retry_backoff=retry_backoff,
         )
     return factory(host_cfg)

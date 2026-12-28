@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from enum import StrEnum
 from pathlib import Path
-from typing import Any, Final, Literal
+from typing import Any, Final
 
 __all__ = (
     "DEFAULT_GIT_TIMEOUT",
     "DEFAULT_HOOK_TIMEOUT",
+    "DEFAULT_MAX_RETRIES",
+    "DEFAULT_RETRY_BACKOFF",
     "DEFAULT_WORKERS",
     "VALID_POLICIES",
     "VALID_STATUSES",
@@ -24,35 +27,43 @@ __all__ = (
     "TransportType",
 )
 
-TransportType = Literal["ssh", "https"]
-SyncPolicy = Literal["sync", "ignore", "mirror"]
-SyncStatus = Literal[
-    "pending",
-    "cloned",
-    "updated",
-    "up_to_date",
-    "dirty_skipped",
-    "ignored",
-    "error",
-]
+
+class TransportType(StrEnum):
+    """Supported Git remote transport protocols."""
+
+    SSH = "ssh"
+    HTTPS = "https"
+
+
+class SyncPolicy(StrEnum):
+    """Repository synchronization mode."""
+
+    SYNC = "sync"
+    IGNORE = "ignore"
+    MIRROR = "mirror"
+
+
+class SyncStatus(StrEnum):
+    """Recorded synchronization outcome for a repository."""
+
+    PENDING = "pending"
+    CLONED = "cloned"
+    UPDATED = "updated"
+    UP_TO_DATE = "up_to_date"
+    DIRTY_SKIPPED = "dirty_skipped"
+    IGNORED = "ignored"
+    ERROR = "error"
+
 
 DEFAULT_GIT_TIMEOUT: Final[float] = 900.0
 DEFAULT_HOOK_TIMEOUT: Final[float] = 300.0
+DEFAULT_MAX_RETRIES: Final[int] = 3
+DEFAULT_RETRY_BACKOFF: Final[float] = 1.0
 DEFAULT_WORKERS: Final[int] = 4
 
-VALID_TRANSPORTS: Final[frozenset[str]] = frozenset({"ssh", "https"})
-VALID_POLICIES: Final[frozenset[str]] = frozenset({"sync", "ignore", "mirror"})
-VALID_STATUSES: Final[frozenset[str]] = frozenset(
-    {
-        "pending",
-        "cloned",
-        "updated",
-        "up_to_date",
-        "dirty_skipped",
-        "ignored",
-        "error",
-    }
-)
+VALID_TRANSPORTS: Final[frozenset[str]] = frozenset(TransportType)
+VALID_POLICIES: Final[frozenset[str]] = frozenset(SyncPolicy)
+VALID_STATUSES: Final[frozenset[str]] = frozenset(SyncStatus)
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,7 +74,7 @@ class HostConfig:
     provider: str = "github"
     include_archived: bool = False
     include_forks: bool = False
-    transport: TransportType = "ssh"
+    transport: TransportType = TransportType.SSH
     token_env: str = "GITHUB_TOKEN"
     api_url: str = "https://api.github.com"
     owner: str | None = None
@@ -76,7 +87,7 @@ class PinnedRepoConfig:
 
     host: str
     full_name: str
-    policy: SyncPolicy = "sync"
+    policy: SyncPolicy = SyncPolicy.SYNC
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,6 +113,8 @@ class AppConfig:
     repos: list[PinnedRepoConfig] = field(default_factory=list)
     git_timeout: float = DEFAULT_GIT_TIMEOUT
     workers: int = DEFAULT_WORKERS
+    max_retries: int = DEFAULT_MAX_RETRIES
+    retry_backoff: float = DEFAULT_RETRY_BACKOFF
     host_filter: str | None = None
     verbose: bool = False
     debug: bool = False
@@ -147,9 +160,9 @@ class RepoRecord:
     topics: list[str]
     pushed_at: str | None
     local_path: str
-    sync_policy: SyncPolicy = "sync"
+    sync_policy: SyncPolicy = SyncPolicy.SYNC
     last_synced_at: str | None = None
-    last_sync_status: SyncStatus = "pending"
+    last_sync_status: SyncStatus = SyncStatus.PENDING
     removed_upstream: bool = False
 
     @classmethod
@@ -157,7 +170,7 @@ class RepoRecord:
         cls,
         meta: RepoMeta,
         local_path: str,
-        sync_policy: SyncPolicy = "sync",
+        sync_policy: SyncPolicy = SyncPolicy.SYNC,
     ) -> RepoRecord:
         """Create a new registry record from remote repository metadata."""
         return cls(
@@ -217,10 +230,10 @@ class RepoRecord:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> RepoRecord:
         """Deserialize a record from a raw JSON dictionary."""
-        raw_policy = str(data.get("sync_policy", "sync"))
-        policy: SyncPolicy = raw_policy if raw_policy in VALID_POLICIES else "sync"  # type: ignore[assignment]
-        raw_status = str(data.get("last_sync_status", "pending"))
-        status: SyncStatus = raw_status if raw_status in VALID_STATUSES else "pending"  # type: ignore[assignment]
+        raw_policy = str(data.get("sync_policy", SyncPolicy.SYNC))
+        policy = SyncPolicy(raw_policy) if raw_policy in VALID_POLICIES else SyncPolicy.SYNC
+        raw_status = str(data.get("last_sync_status", SyncStatus.PENDING))
+        status = SyncStatus(raw_status) if raw_status in VALID_STATUSES else SyncStatus.PENDING
         raw_topics = data.get("topics")
         topics = [str(item) for item in raw_topics] if isinstance(raw_topics, list) else []
 

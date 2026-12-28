@@ -9,9 +9,9 @@
 #
 # Environment overrides (precedence: CLI > ENV > TOML > Defaults):
 #   GITFLEET_CONFIG, GITFLEET_TARGET_ROOT, GITFLEET_REGISTRY_DIR,
-#   GITFLEET_GIT_TIMEOUT, GITFLEET_WORKERS, GITFLEET_HOST,
-#   GITFLEET_VERBOSE, GITFLEET_INCLUDE_ARCHIVED, GITFLEET_INCLUDE_FORKS,
-#   GITFLEET_LOG_FILE
+#   GITFLEET_GIT_TIMEOUT, GITFLEET_WORKERS, GITFLEET_MAX_RETRIES,
+#   GITFLEET_RETRY_BACKOFF, GITFLEET_HOST, GITFLEET_VERBOSE,
+#   GITFLEET_INCLUDE_ARCHIVED, GITFLEET_INCLUDE_FORKS, GITFLEET_LOG_FILE
 
 # Root directory where repositories will be cloned under:
 # <target_root>/<host>/<owner>/<repo>
@@ -32,6 +32,16 @@
 # Concurrent git worker threads for 'gitfleet sync'.
 # Optional: defaults to 4.
 #workers = 4
+
+# Maximum HTTP retry attempts on transient errors (429, 502, 503, 504, and
+# temporary network failures). Set to 0 to disable retries.
+# Optional: defaults to 3.
+#max_retries = 3
+
+# Base exponential backoff delay in seconds for HTTP retries (honors server
+# Retry-After header when larger).
+# Optional: defaults to 1.0.
+#retry_backoff = 1.0
 
 # Optional path to rotating UTC log file for unattended sync runs
 # (5 MiB max size, up to 3 rotated backups). Relative paths resolve from the

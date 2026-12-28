@@ -243,7 +243,7 @@ class GiteaProviderTests(unittest.TestCase):
             patch("gitfleet.providers._http.urlopen", side_effect=URLError("connection refused")),
             self.assertRaises(ProviderError) as net_ctx,
         ):
-            GiteaProvider(cfg).fetch_repos()
+            GiteaProvider(cfg, max_retries=0).fetch_repos()
         self.assertIn("Network error", str(net_ctx.exception))
 
         with (
@@ -276,7 +276,7 @@ class GiteaProviderTests(unittest.TestCase):
             ),
             self.assertRaises(ProviderError) as inc_ctx,
         ):
-            GiteaProvider(cfg).fetch_repos()
+            GiteaProvider(cfg, max_retries=0).fetch_repos()
         self.assertIn("HTTP connection error", str(inc_ctx.exception))
 
         with (
@@ -287,7 +287,7 @@ class GiteaProviderTests(unittest.TestCase):
             ),
             self.assertRaises(ProviderError) as reset_ctx,
         ):
-            GiteaProvider(cfg).fetch_repos()
+            GiteaProvider(cfg, max_retries=0).fetch_repos()
         self.assertIn("HTTP connection error", str(reset_ctx.exception))
 
     def test_fetch_repo_returns_single_repository(self) -> None:

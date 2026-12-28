@@ -14,6 +14,8 @@ from typing import Any, Final
 from gitfleet.models import (
     DEFAULT_GIT_TIMEOUT,
     DEFAULT_HOOK_TIMEOUT,
+    DEFAULT_MAX_RETRIES,
+    DEFAULT_RETRY_BACKOFF,
     DEFAULT_WORKERS,
     VALID_POLICIES,
     VALID_TRANSPORTS,
@@ -73,6 +75,8 @@ class CliOverrides:
     registry_dir: Path | None = None
     git_timeout: float | None = None
     workers: int | None = None
+    max_retries: int | None = None
+    retry_backoff: float | None = None
     host: str | None = None
     verbose: bool | None = None
     debug: bool | None = None
@@ -146,10 +150,26 @@ def _parse_non_negative_float(value: Any, field_name: str, context: str) -> floa
     return result
 
 
+def _parse_non_negative_int(value: Any, field_name: str, context: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ConfigError(f"{context}: '{field_name}' must be a non-negative integer >= 0")
+    return value
+
+
 def _parse_positive_int(value: Any, field_name: str, context: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise ConfigError(f"{context}: '{field_name}' must be a positive integer >= 1")
     return value
+
+
+def _parse_env_non_negative_int(raw: str, var_name: str) -> int:
+    try:
+        parsed = int(raw.strip())
+    except ValueError as exc:
+        raise ConfigError(
+            f"Environment variable {var_name} must be a non-negative integer >= 0 (got {raw!r})"
+        ) from exc
+    return _parse_non_negative_int(parsed, var_name, "env")
 
 
 def _parse_env_bool(raw: str, var_name: str) -> bool:
@@ -232,7 +252,7 @@ def _parse_host(raw_host: Any, index: int) -> HostConfig:
     if transport_str not in VALID_TRANSPORTS:
         allowed = ", ".join(sorted(VALID_TRANSPORTS))
         raise ConfigError(f"{context}: 'transport' must be one of: {allowed}")
-    transport: TransportType = transport_str  # type: ignore[assignment]
+    transport = TransportType(transport_str)
 
     include_archived = _parse_bool(
         raw_host.get("include_archived", False),
@@ -302,7 +322,7 @@ def _parse_pinned_repo(
     if policy_str not in VALID_POLICIES:
         allowed = ", ".join(sorted(VALID_POLICIES))
         raise ConfigError(f"{context}: 'policy' must be one of: {allowed}")
-    policy: SyncPolicy = policy_str  # type: ignore[assignment]
+    policy = SyncPolicy(policy_str)
 
     return PinnedRepoConfig(
         host=host,
@@ -426,6 +446,18 @@ def load_config(config_path: Path) -> AppConfig:
     else:
         workers = _parse_positive_int(raw_workers, "workers", "root")
 
+    raw_max_retries = data.get("max_retries")
+    if raw_max_retries is None:
+        max_retries = DEFAULT_MAX_RETRIES
+    else:
+        max_retries = _parse_non_negative_int(raw_max_retries, "max_retries", "root")
+
+    raw_retry_backoff = data.get("retry_backoff")
+    if raw_retry_backoff is None:
+        retry_backoff = DEFAULT_RETRY_BACKOFF
+    else:
+        retry_backoff = _parse_non_negative_float(raw_retry_backoff, "retry_backoff", "root")
+
     raw_log_file = data.get("log_file")
     log_file: Path | None = None
     if raw_log_file is not None:
@@ -471,6 +503,8 @@ def load_config(config_path: Path) -> AppConfig:
         repos=repos,
         git_timeout=git_timeout,
         workers=workers,
+        max_retries=max_retries,
+        retry_backoff=retry_backoff,
         log_file=log_file,
         config_path=resolved_cfg,
         hooks=hooks,
@@ -499,6 +533,8 @@ def resolve_runtime_config(
     registry_dir = base_cfg.registry_dir
     git_timeout = base_cfg.git_timeout
     workers = base_cfg.workers
+    max_retries = base_cfg.max_retries
+    retry_backoff = base_cfg.retry_backoff
     host_filter = base_cfg.host_filter
     verbose = base_cfg.verbose
     debug = base_cfg.debug
@@ -521,6 +557,12 @@ def resolve_runtime_config(
 
     if raw_env := env_map.get("GITFLEET_WORKERS", "").strip():
         workers = _parse_env_int(raw_env, "GITFLEET_WORKERS")
+
+    if raw_env := env_map.get("GITFLEET_MAX_RETRIES", "").strip():
+        max_retries = _parse_env_non_negative_int(raw_env, "GITFLEET_MAX_RETRIES")
+
+    if raw_env := env_map.get("GITFLEET_RETRY_BACKOFF", "").strip():
+        retry_backoff = _parse_env_float(raw_env, "GITFLEET_RETRY_BACKOFF")
 
     if raw_env := env_map.get("GITFLEET_HOST", "").strip():
         host_filter = raw_env
@@ -549,6 +591,10 @@ def resolve_runtime_config(
         git_timeout = _parse_non_negative_float(overrides.git_timeout, "--timeout", "cli")
     if overrides.workers is not None:
         workers = _parse_positive_int(overrides.workers, "--workers", "cli")
+    if overrides.max_retries is not None:
+        max_retries = _parse_non_negative_int(overrides.max_retries, "--max-retries", "cli")
+    if overrides.retry_backoff is not None:
+        retry_backoff = _parse_non_negative_float(overrides.retry_backoff, "--retry-backoff", "cli")
     if overrides.host is not None:
         host_filter = overrides.host
     if overrides.verbose is not None:
@@ -569,6 +615,8 @@ def resolve_runtime_config(
         repos=base_cfg.repos,
         git_timeout=git_timeout,
         workers=workers,
+        max_retries=max_retries,
+        retry_backoff=retry_backoff,
         host_filter=host_filter,
         verbose=verbose,
         debug=debug,

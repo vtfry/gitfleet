@@ -280,7 +280,7 @@ class GitLabProviderTests(unittest.TestCase):
             patch("gitfleet.providers._http.urlopen", side_effect=URLError("dns failure")),
             self.assertRaises(ProviderError) as net_ctx,
         ):
-            GitLabProvider(cfg).fetch_repos()
+            GitLabProvider(cfg, max_retries=0).fetch_repos()
         self.assertIn("Network error", str(net_ctx.exception))
 
         with (
@@ -313,7 +313,7 @@ class GitLabProviderTests(unittest.TestCase):
             ),
             self.assertRaises(ProviderError) as conn_ctx,
         ):
-            GitLabProvider(cfg).fetch_repos()
+            GitLabProvider(cfg, max_retries=0).fetch_repos()
         self.assertIn("HTTP connection error", str(conn_ctx.exception))
 
         with (
@@ -324,7 +324,7 @@ class GitLabProviderTests(unittest.TestCase):
             ),
             self.assertRaises(ProviderError) as reset_ctx,
         ):
-            GitLabProvider(cfg).fetch_repos()
+            GitLabProvider(cfg, max_retries=0).fetch_repos()
         self.assertIn("HTTP connection error", str(reset_ctx.exception))
 
     def test_fetch_repo_returns_single_project_including_subgroups(self) -> None:

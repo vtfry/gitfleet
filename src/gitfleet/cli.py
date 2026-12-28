@@ -11,7 +11,7 @@ from enum import IntEnum
 from pathlib import Path
 
 from gitfleet import __version__
-from gitfleet.models import VALID_STATUSES
+from gitfleet.models import VALID_STATUSES, SyncPolicy, SyncStatus
 
 __all__ = (
     "ExitCode",
@@ -47,6 +47,16 @@ def _parse_cli_workers(raw: str) -> int:
         raise argparse.ArgumentTypeError(f"invalid workers value: {raw!r}") from exc
     if value < 1:
         raise argparse.ArgumentTypeError("workers must be a positive integer >= 1")
+    return value
+
+
+def _parse_cli_max_retries(raw: str) -> int:
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"invalid max-retries value: {raw!r}") from exc
+    if value < 0:
+        raise argparse.ArgumentTypeError("max-retries must be a non-negative integer >= 0")
     return value
 
 
@@ -137,6 +147,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Per-command git timeout in seconds; 0 disables hard timeout (overrides env/config)",
     )
     sync_p.add_argument(
+        "--max-retries",
+        type=_parse_cli_max_retries,
+        default=None,
+        help="Maximum HTTP retry attempts on transient errors; 0 disables retries (default: 3)",
+    )
+    sync_p.add_argument(
+        "--retry-backoff",
+        type=_parse_cli_timeout,
+        default=None,
+        help="Base exponential backoff delay in seconds for HTTP retries (default: 1.0)",
+    )
+    sync_p.add_argument(
         "--dry-run",
         action="store_true",
         help="Update registry metadata without executing git clone/fetch/pull",
@@ -220,7 +242,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     policy_p.add_argument(
         "value",
-        choices=("sync", "ignore", "mirror"),
+        choices=tuple(SyncPolicy),
         help="New synchronization policy",
     )
 
@@ -241,6 +263,8 @@ def _resolve_cli_config(args: argparse.Namespace):
         config=args.config,
         git_timeout=getattr(args, "timeout", None),
         workers=getattr(args, "workers", None),
+        max_retries=getattr(args, "max_retries", None),
+        retry_backoff=getattr(args, "retry_backoff", None),
         host=args.host,
         verbose=args.verbose,
         debug=args.debug,
@@ -258,7 +282,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
     from gitfleet.hooks import HookContext, run_hook
     from gitfleet.lock import DEFAULT_LOCK_FILENAME, ProcessLock
     from gitfleet.log import configure_file_logging
-    from gitfleet.models import RepoMeta, SyncPolicy
+    from gitfleet.models import RepoMeta
     from gitfleet.providers import ProviderError, create_provider
     from gitfleet.registry import HostRegistry, RegistryError
     from gitfleet.sync import sync_host_repos
@@ -303,7 +327,11 @@ def cmd_sync(args: argparse.Namespace) -> int:
                     log.info("[%s] Fetching remote metadata", host_cfg.host)
                     registry_path = cfg.registry_dir / f"{host_cfg.host}.json"
                     try:
-                        provider = create_provider(host_cfg)
+                        provider = create_provider(
+                            host_cfg,
+                            max_retries=cfg.max_retries,
+                            retry_backoff=cfg.retry_backoff,
+                        )
                         registry = HostRegistry.load(registry_path, host_cfg)
                         before_synced = {
                             rid: rec.last_synced_at for rid, rec in registry.records.items()
@@ -423,7 +451,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
                     host_changed = sum(
                         1
                         for rid, rec in registry.records.items()
-                        if rec.last_sync_status in {"cloned", "updated"}
+                        if rec.last_sync_status in {SyncStatus.CLONED, SyncStatus.UPDATED}
                         and rec.last_synced_at != before_synced.get(rid)
                     )
                     total_changed_repos += host_changed

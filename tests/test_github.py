@@ -223,7 +223,7 @@ class GitHubProviderTests(unittest.TestCase):
             ),
             self.assertRaises(ProviderError) as http_ctx,
         ):
-            GitHubProvider(cfg).fetch_repos()
+            GitHubProvider(cfg, max_retries=0).fetch_repos()
         self.assertIn("HTTP connection error", str(http_ctx.exception))
 
         with (
@@ -234,7 +234,7 @@ class GitHubProviderTests(unittest.TestCase):
             ),
             self.assertRaises(ProviderError) as os_ctx,
         ):
-            GitHubProvider(cfg).fetch_repos()
+            GitHubProvider(cfg, max_retries=0).fetch_repos()
         self.assertIn("HTTP connection error", str(os_ctx.exception))
 
     def test_fetch_repo_returns_single_repository(self) -> None:

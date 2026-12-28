@@ -6,7 +6,7 @@ Cross-platform (Windows and Linux) CLI utility for harvesting repository metadat
 
 - **Zero runtime dependencies**: built exclusively on the Python 3.13+ standard library (`urllib.request`, `json`, `tomllib`, `subprocess`, `concurrent.futures`).
 - **Atomic per-host registry & process lock**: tracks repositories by immutable `remote_id` in `registry/<host>.json` (preserving local paths and policies across renames, flagging `removed_upstream`) and guards concurrent runs via a non-blocking `gitfleet.lock`.
-- **Fault-isolated multi-host sync**: continues syncing healthy hosts when an individual host fails, reporting a consolidated failure summary and non-zero exit code.
+- **Fault-isolated multi-host sync & resilient HTTP client**: retries transient API failures (`429`, `502`, `503`, `504`, timeouts, connection drops) with exponential backoff and `Retry-After` support, and continues syncing healthy hosts when an individual host fails.
 - **Structured rotating file logs**: optional UTC ISO-8601 file logging (`RotatingFileHandler`) via `log_file`, `GITFLEET_LOG_FILE`, or `--log-file` for unattended cron, systemd, and Task Scheduler runs.
 - **Extensible lifecycle hooks**: combine external commands (`post_host`, `post_sync`) with in-process Python hook plugins discovered via `gitfleet.hooks` entry points or loaded directly from local scripts/modules (`plugins`, `order`, `disabled`).
 - **Safe parallel synchronization**: wraps system `git` via `ThreadPoolExecutor`, leveraging native SSH keys, credential helpers, and proxy settings. Skips `git pull --ff-only` automatically when local uncommitted changes are detected (`dirty_skipped`).
@@ -52,7 +52,7 @@ When `-c`/`--config` and `GITFLEET_CONFIG` are not set, `gitfleet` searches the 
 5. `gitfleet.toml`
 6. `config.toml`
 
-Runtime settings resolve with precedence **`CLI > ENV > TOML > Defaults`**. Supported environment overrides: `GITFLEET_CONFIG`, `GITFLEET_TARGET_ROOT`, `GITFLEET_REGISTRY_DIR`, `GITFLEET_GIT_TIMEOUT`, `GITFLEET_WORKERS`, `GITFLEET_HOST`, `GITFLEET_VERBOSE`, `GITFLEET_DEBUG`, `GITFLEET_INCLUDE_ARCHIVED`, `GITFLEET_INCLUDE_FORKS`, and `GITFLEET_LOG_FILE`.
+Runtime settings resolve with precedence **`CLI > ENV > TOML > Defaults`**. Supported environment overrides: `GITFLEET_CONFIG`, `GITFLEET_TARGET_ROOT`, `GITFLEET_REGISTRY_DIR`, `GITFLEET_GIT_TIMEOUT`, `GITFLEET_WORKERS`, `GITFLEET_MAX_RETRIES`, `GITFLEET_RETRY_BACKOFF`, `GITFLEET_HOST`, `GITFLEET_VERBOSE`, `GITFLEET_DEBUG`, `GITFLEET_INCLUDE_ARCHIVED`, `GITFLEET_INCLUDE_FORKS`, and `GITFLEET_LOG_FILE`.
 
 Example `config.toml`:
 
@@ -61,6 +61,8 @@ target_root = "./repos"
 registry_dir = "./registry"
 git_timeout = 900
 workers = 4
+max_retries = 3
+retry_backoff = 1.0
 log_file = "./logs/gitfleet.log"
 
 [[hosts]]
@@ -120,6 +122,8 @@ Useful flags for `sync`:
 - `--repo <target>`: synchronize a single repository by `full_name`, `remote_id`, or `local_path`
 - `--workers <n>`: number of parallel git workers
 - `--timeout <seconds>`: per-command git timeout in seconds (`0` disables hard timeout)
+- `--max-retries <n>`: maximum HTTP retry attempts on transient errors (`0` disables retries, default `3`)
+- `--retry-backoff <seconds>`: base exponential backoff delay in seconds for HTTP retries (default `1.0`)
 - `--metadata-only`: refresh registries without cloning or updating repositories
 - `--dry-run`: preview actions without executing `git` commands or lifecycle hooks
 - `--no-hooks`: skip configured `[hooks]` (`post_host` and `post_sync`) for the current run
@@ -286,6 +290,7 @@ gitfleet/
     |-- test_github.py
     |-- test_gitlab.py
     |-- test_hooks.py
+    |-- test_http_retry.py
     |-- test_lock.py
     |-- test_log.py
     |-- test_registry.py

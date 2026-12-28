@@ -6,7 +6,12 @@ import os
 from typing import Any
 from urllib.parse import quote, urlencode, urlparse
 
-from gitfleet.models import HostConfig, RepoMeta
+from gitfleet.models import (
+    DEFAULT_MAX_RETRIES,
+    DEFAULT_RETRY_BACKOFF,
+    HostConfig,
+    RepoMeta,
+)
 from gitfleet.providers._http import (
     DEFAULT_TIMEOUT,
     extract_next_url,
@@ -62,10 +67,18 @@ def _parse_repo_item(raw: dict[str, Any]) -> RepoMeta:
 class GitHubProvider:
     """GitHub REST API v3 provider using Python standard library."""
 
-    def __init__(self, host_cfg: HostConfig, timeout: float = DEFAULT_TIMEOUT) -> None:
-        """Initialize the provider with host configuration and request timeout."""
+    def __init__(
+        self,
+        host_cfg: HostConfig,
+        timeout: float = DEFAULT_TIMEOUT,
+        max_retries: int = DEFAULT_MAX_RETRIES,
+        retry_backoff: float = DEFAULT_RETRY_BACKOFF,
+    ) -> None:
+        """Initialize the provider with host configuration and HTTP retry settings."""
         self._cfg = host_cfg
         self._timeout = timeout
+        self._max_retries = max_retries
+        self._retry_backoff = retry_backoff
         self._token = os.environ.get(host_cfg.token_env, "").strip()
         parsed_api = urlparse(host_cfg.api_url)
         self._expected_origin = (parsed_api.scheme, parsed_api.netloc)
@@ -112,6 +125,8 @@ class GitHubProvider:
             host=self._cfg.host,
             provider_label="GitHub",
             timeout=self._timeout,
+            max_retries=self._max_retries,
+            retry_backoff=self._retry_backoff,
             item_label="repository",
         )
         return items, extract_next_url(resp_headers.get("Link"))
@@ -157,5 +172,7 @@ class GitHubProvider:
             host=self._cfg.host,
             provider_label="GitHub",
             timeout=self._timeout,
+            max_retries=self._max_retries,
+            retry_backoff=self._retry_backoff,
         )
         return _parse_repo_item(raw)

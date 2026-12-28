@@ -55,6 +55,8 @@ class ConfigLoaderTests(unittest.TestCase):
         self.assertEqual(cfg.target_root, (self.tmp_dir / "repos").resolve())
         self.assertEqual(cfg.registry_dir, (self.tmp_dir / "state" / "registry").resolve())
         self.assertEqual(cfg.git_timeout, 900.0)
+        self.assertEqual(cfg.max_retries, 3)
+        self.assertEqual(cfg.retry_backoff, 1.0)
         self.assertIsNone(cfg.log_file)
         self.assertEqual(len(cfg.hosts), 2)
 
@@ -134,6 +136,39 @@ class ConfigLoaderTests(unittest.TestCase):
             "git_timeout = -5",
             "git_timeout = true",
             'git_timeout = "600"',
+        ):
+            bad_cfg = self._write_toml(
+                f"""
+                {invalid_line}
+
+                [[hosts]]
+                host = "github.com"
+                """
+            )
+            with self.assertRaises(ConfigError):
+                load_config(bad_cfg)
+
+    def test_retry_settings_parsing_and_validation(self) -> None:
+        cfg_custom = self._write_toml(
+            """
+            max_retries = 0
+            retry_backoff = 0.25
+
+            [[hosts]]
+            host = "github.com"
+            """
+        )
+        loaded = load_config(cfg_custom)
+        self.assertEqual(loaded.max_retries, 0)
+        self.assertEqual(loaded.retry_backoff, 0.25)
+
+        for invalid_line in (
+            "max_retries = -1",
+            "max_retries = true",
+            'max_retries = "3"',
+            "retry_backoff = -0.5",
+            "retry_backoff = false",
+            'retry_backoff = "1.0"',
         ):
             bad_cfg = self._write_toml(
                 f"""
@@ -319,6 +354,8 @@ class LayeredConfigTests(unittest.TestCase):
             registry_dir = "./toml-reg"
             git_timeout = 300
             workers = 2
+            max_retries = 1
+            retry_backoff = 0.5
 
             [[hosts]]
             host = "github.com"
@@ -329,6 +366,8 @@ class LayeredConfigTests(unittest.TestCase):
             "GITFLEET_TARGET_ROOT": "./env-repos",
             "GITFLEET_GIT_TIMEOUT": "600",
             "GITFLEET_WORKERS": "5",
+            "GITFLEET_MAX_RETRIES": "4",
+            "GITFLEET_RETRY_BACKOFF": "2.5",
             "GITFLEET_HOST": "github.com",
             "GITFLEET_VERBOSE": "true",
             "GITFLEET_INCLUDE_ARCHIVED": "1",
@@ -337,6 +376,7 @@ class LayeredConfigTests(unittest.TestCase):
         cli = CliOverrides(
             git_timeout=120.0,
             workers=8,
+            max_retries=0,
             verbose=False,
         )
 
@@ -345,6 +385,8 @@ class LayeredConfigTests(unittest.TestCase):
         self.assertEqual(resolved.registry_dir, (self.tmp_dir / "toml-reg").resolve())
         self.assertEqual(resolved.git_timeout, 120.0)
         self.assertEqual(resolved.workers, 8)
+        self.assertEqual(resolved.max_retries, 0)
+        self.assertEqual(resolved.retry_backoff, 2.5)
         self.assertEqual(resolved.host_filter, "github.com")
         self.assertFalse(resolved.verbose)
         self.assertTrue(resolved.include_archived)
@@ -399,6 +441,10 @@ class LayeredConfigTests(unittest.TestCase):
             {"GITFLEET_WORKERS": "0"},
             {"GITFLEET_WORKERS": "many"},
             {"GITFLEET_GIT_TIMEOUT": "-10"},
+            {"GITFLEET_MAX_RETRIES": "-1"},
+            {"GITFLEET_MAX_RETRIES": "three"},
+            {"GITFLEET_RETRY_BACKOFF": "-0.5"},
+            {"GITFLEET_RETRY_BACKOFF": "fast"},
             {"GITFLEET_VERBOSE": "maybe"},
         ):
             with self.assertRaises(ConfigError):
