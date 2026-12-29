@@ -19,6 +19,7 @@ from gitfleet.models import (
     RepoMeta,
     RepoRecord,
     SyncPolicy,
+    SyncStatus,
 )
 
 __all__ = (
@@ -150,7 +151,7 @@ class HostRegistry:
                 self.records[meta.remote_id] = RepoRecord.from_meta(
                     meta,
                     local_path=local_path,
-                    sync_policy=pinned_policy if pinned_policy is not None else "sync",
+                    sync_policy=pinned_policy if pinned_policy is not None else SyncPolicy.SYNC,
                 )
             else:
                 existing.update_from_meta(meta)
@@ -374,7 +375,7 @@ def set_repo_policy(
         allowed = ", ".join(sorted(VALID_POLICIES))
         raise RegistryError(f"Invalid policy '{policy}'. Allowed: {allowed}")
 
-    typed_policy: SyncPolicy = policy  # type: ignore[assignment]
+    typed_policy = SyncPolicy(policy)
     with ProcessLock(registry_dir / DEFAULT_LOCK_FILENAME):
         registries = load_all_registries(registry_dir, host_filter=host_filter)
 
@@ -400,8 +401,52 @@ def set_repo_policy(
         return True
 
 
-def render_status_summary(registries: list[HostRegistry]) -> None:
-    """Render an aggregated per-host status summary table."""
+def render_status_summary(
+    registries: list[HostRegistry],
+    *,
+    output_format: str = "table",
+) -> None:
+    """Render an aggregated per-host status summary as a table or JSON."""
+    if output_format == "json":
+        hosts_payload: list[dict[str, Any]] = []
+        totals_dict = {
+            "total": 0,
+            "sync": 0,
+            "mirror": 0,
+            "ignore": 0,
+            "archived": 0,
+            "removed": 0,
+            "pending": 0,
+            "errors": 0,
+        }
+        for reg in sorted(registries, key=lambda r: r.host.lower()):
+            recs = list(reg.records.values())
+            entry = {
+                "host": reg.host,
+                "provider": reg.provider,
+                "updated_at": reg.updated_at,
+                "total": len(recs),
+                "sync": sum(1 for r in recs if r.sync_policy == SyncPolicy.SYNC),
+                "mirror": sum(1 for r in recs if r.sync_policy == SyncPolicy.MIRROR),
+                "ignore": sum(1 for r in recs if r.sync_policy == SyncPolicy.IGNORE),
+                "archived": sum(1 for r in recs if r.archived),
+                "removed": sum(1 for r in recs if r.removed_upstream),
+                "pending": sum(1 for r in recs if r.last_sync_status == SyncStatus.PENDING),
+                "errors": sum(1 for r in recs if r.last_sync_status == SyncStatus.ERROR),
+            }
+            for key in totals_dict:
+                totals_dict[key] += int(entry[key])
+            hosts_payload.append(entry)
+
+        print(
+            json.dumps(
+                {"hosts": hosts_payload, "totals": totals_dict},
+                indent=2,
+                ensure_ascii=True,
+            )
+        )
+        return
+
     if not registries:
         print("No registry files found.")
         return
@@ -424,13 +469,13 @@ def render_status_summary(registries: list[HostRegistry]) -> None:
     for reg in sorted(registries, key=lambda r: r.host.lower()):
         recs = list(reg.records.values())
         total = len(recs)
-        sync_cnt = sum(1 for r in recs if r.sync_policy == "sync")
-        mirror_cnt = sum(1 for r in recs if r.sync_policy == "mirror")
-        ignore_cnt = sum(1 for r in recs if r.sync_policy == "ignore")
+        sync_cnt = sum(1 for r in recs if r.sync_policy == SyncPolicy.SYNC)
+        mirror_cnt = sum(1 for r in recs if r.sync_policy == SyncPolicy.MIRROR)
+        ignore_cnt = sum(1 for r in recs if r.sync_policy == SyncPolicy.IGNORE)
         arch_cnt = sum(1 for r in recs if r.archived)
         rem_cnt = sum(1 for r in recs if r.removed_upstream)
-        pend_cnt = sum(1 for r in recs if r.last_sync_status == "pending")
-        err_cnt = sum(1 for r in recs if r.last_sync_status == "error")
+        pend_cnt = sum(1 for r in recs if r.last_sync_status == SyncStatus.PENDING)
+        err_cnt = sum(1 for r in recs if r.last_sync_status == SyncStatus.ERROR)
 
         counts = [
             total,

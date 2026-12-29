@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import os
 import sys
+import time
 import traceback
 from enum import IntEnum
 from pathlib import Path
@@ -124,7 +126,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    # --- sync ---
     sync_p = subparsers.add_parser(
         "sync",
         parents=[common],
@@ -191,8 +192,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Suppress informational stdout output; emit errors to stderr only",
     )
+    sync_p.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit machine-readable JSON summary to stdout",
+    )
 
-    # --- list ---
     list_p = subparsers.add_parser(
         "list",
         parents=[common],
@@ -212,7 +217,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     list_p.add_argument(
         "--policy",
-        choices=("all", "sync", "ignore", "mirror"),
+        choices=("all", *SyncPolicy),
         default="all",
         help="Filter by local sync policy (default: all)",
     )
@@ -229,8 +234,14 @@ def build_parser() -> argparse.ArgumentParser:
         default="table",
         help="Output format (default: table)",
     )
+    list_p.add_argument(
+        "--json",
+        dest="output_format",
+        action="store_const",
+        const="json",
+        help="Shorthand for --format json",
+    )
 
-    # --- policy ---
     policy_p = subparsers.add_parser(
         "policy",
         parents=[common],
@@ -246,11 +257,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="New synchronization policy",
     )
 
-    # --- status ---
-    subparsers.add_parser(
+    status_p = subparsers.add_parser(
         "status",
         parents=[common],
         help="Show summary statistics across per-host registries",
+    )
+    status_p.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit machine-readable JSON summary to stdout",
     )
 
     return parser
@@ -288,13 +303,18 @@ def cmd_sync(args: argparse.Namespace) -> int:
     from gitfleet.sync import sync_host_repos
 
     quiet = bool(getattr(args, "quiet", False))
+    json_output = bool(getattr(args, "json", False))
     if quiet and args.verbose:
         raise ValueError("options -v/--verbose and -q/--quiet are mutually exclusive")
+    if quiet and json_output:
+        raise ValueError("options -q/--quiet and --json are mutually exclusive")
 
     cfg = _resolve_cli_config(args)
-    effective_verbose = cfg.verbose and not quiet
-    log_verbose = effective_verbose or cfg.debug
+    suppress_stdout = quiet or json_output
+    effective_verbose = cfg.verbose and not suppress_stdout
+    log_verbose = cfg.verbose or cfg.debug
     hooks_enabled = not args.dry_run and not getattr(args, "no_hooks", False)
+    sync_started = time.monotonic()
 
     with configure_file_logging(cfg.log_file, verbose=log_verbose) as log:
         log.info(
@@ -320,10 +340,13 @@ def cmd_sync(args: argparse.Namespace) -> int:
         matched_any_repo = False
         host_errors: list[tuple[str, str]] = []
         total_changed_repos = 0
+        host_reports: list[dict[str, object]] = []
+        totals_counts: dict[str, int] = {str(status): 0 for status in SyncStatus}
 
         try:
             with lock_ctx:
                 for host_cfg in hosts:
+                    host_started = time.monotonic()
                     log.info("[%s] Fetching remote metadata", host_cfg.host)
                     registry_path = cfg.registry_dir / f"{host_cfg.host}.json"
                     try:
@@ -368,15 +391,28 @@ def cmd_sync(args: argparse.Namespace) -> int:
                             host_cfg.host,
                             len(remote_repos),
                         )
-                        if effective_verbose and args.metadata_only:
+                        if not suppress_stdout and args.metadata_only:
                             print(
-                                f"[{host_cfg.host}] metadata refreshed "
+                                f"{host_cfg.host}: metadata refreshed "
                                 f"({len(remote_repos)} repos, {len(pinned_policies)} pinned)"
                             )
                     except (ProviderError, RegistryError, OSError) as exc:
                         err_detail = f"{type(exc).__name__}: {exc}"
                         host_errors.append((host_cfg.host, err_detail))
                         exit_code = ExitCode.SYNC_ERROR
+                        host_reports.append(
+                            {
+                                "host": host_cfg.host,
+                                "provider": host_cfg.provider,
+                                "ok": False,
+                                "error": err_detail,
+                                "duration_seconds": round(time.monotonic() - host_started, 3),
+                                "total_repos": 0,
+                                "planned": 0,
+                                "changed_repos": 0,
+                                "counts": {str(status): 0 for status in SyncStatus},
+                            }
+                        )
                         log.error(
                             "[%s] Host error: %s",
                             host_cfg.host,
@@ -395,10 +431,13 @@ def cmd_sync(args: argparse.Namespace) -> int:
                             matched_any_repo = True
 
                     host_has_errors = False
+                    host_err_msg: str | None = None
                     registry_saved = False
+                    host_planned = 0
+                    host_counts: dict[str, int] = {str(status): 0 for status in SyncStatus}
                     try:
                         if not args.metadata_only:
-                            host_has_errors = sync_host_repos(
+                            sync_stats = sync_host_repos(
                                 registry=registry,
                                 root_dir=cfg.target_root,
                                 host_cfg=host_cfg,
@@ -409,14 +448,24 @@ def cmd_sync(args: argparse.Namespace) -> int:
                                 verbose=effective_verbose,
                                 repo_filter=args.repo,
                                 git_timeout=cfg.git_timeout,
-                                quiet=quiet,
+                                quiet=suppress_stdout,
                             )
+                            host_has_errors = sync_stats.has_errors
+                            host_planned = sync_stats.planned
+                            host_counts = sync_stats.as_dict()
 
                             if host_has_errors:
                                 exit_code = ExitCode.SYNC_ERROR
+                        else:
+                            for rec in registry.records.values():
+                                if rec.removed_upstream:
+                                    continue
+                                status_key = str(rec.last_sync_status)
+                                host_counts[status_key] = host_counts.get(status_key, 0) + 1
                     except (RegistryError, OSError) as exc:
                         err_detail = f"{type(exc).__name__}: {exc}"
                         host_has_errors = True
+                        host_err_msg = err_detail
                         host_errors.append((host_cfg.host, err_detail))
                         exit_code = ExitCode.SYNC_ERROR
                         log.error(
@@ -435,6 +484,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
                             except (RegistryError, OSError) as exc:
                                 err_detail = f"{type(exc).__name__}: {exc}"
                                 host_has_errors = True
+                                host_err_msg = err_detail
                                 host_errors.append((host_cfg.host, err_detail))
                                 exit_code = ExitCode.SYNC_ERROR
                                 log.error(
@@ -448,6 +498,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
                                     file=sys.stderr,
                                 )
 
+                    host_elapsed = time.monotonic() - host_started
                     host_changed = sum(
                         1
                         for rid, rec in registry.records.items()
@@ -455,6 +506,40 @@ def cmd_sync(args: argparse.Namespace) -> int:
                         and rec.last_synced_at != before_synced.get(rid)
                     )
                     total_changed_repos += host_changed
+
+                    for status_key, count in host_counts.items():
+                        totals_counts[status_key] += count
+
+                    if not suppress_stdout and not args.metadata_only:
+                        if args.dry_run:
+                            print(
+                                f"{host_cfg.host}: dry-run ({host_planned} planned) "
+                                f"({host_elapsed:.1f}s)"
+                            )
+                        else:
+                            print(
+                                f"{host_cfg.host}: "
+                                f"{host_counts[SyncStatus.UP_TO_DATE]} ok, "
+                                f"{host_counts[SyncStatus.UPDATED]} updated, "
+                                f"{host_counts[SyncStatus.CLONED]} cloned, "
+                                f"{host_counts[SyncStatus.DIRTY_SKIPPED]} dirty, "
+                                f"{host_counts[SyncStatus.ERROR]} errors "
+                                f"({host_elapsed:.1f}s)"
+                            )
+
+                    host_reports.append(
+                        {
+                            "host": host_cfg.host,
+                            "provider": host_cfg.provider,
+                            "ok": not host_has_errors,
+                            "error": host_err_msg,
+                            "duration_seconds": round(host_elapsed, 3),
+                            "total_repos": len(remote_repos),
+                            "planned": host_planned,
+                            "changed_repos": host_changed,
+                            "counts": host_counts,
+                        }
+                    )
 
                     if hooks_enabled and registry_saved:
                         hook_res = run_hook(
@@ -511,6 +596,17 @@ def cmd_sync(args: argparse.Namespace) -> int:
             if not hook_res.ok and cfg.hooks.fail_on_error:
                 exit_code = ExitCode.SYNC_ERROR
 
+        if json_output:
+            summary_payload = {
+                "exit_code": int(exit_code),
+                "dry_run": bool(args.dry_run),
+                "metadata_only": bool(args.metadata_only),
+                "duration_seconds": round(time.monotonic() - sync_started, 3),
+                "hosts": host_reports,
+                "totals": totals_counts,
+            }
+            print(json.dumps(summary_payload, indent=2))
+
         log.info("Finished sync (exit_code=%d)", exit_code)
         return exit_code
 
@@ -557,7 +653,10 @@ def cmd_status(args: argparse.Namespace) -> int:
 
     cfg = _resolve_cli_config(args)
     registries = load_all_registries(cfg.registry_dir, host_filter=cfg.host_filter)
-    render_status_summary(registries)
+    render_status_summary(
+        registries,
+        output_format="json" if getattr(args, "json", False) else "table",
+    )
     return ExitCode.OK
 
 

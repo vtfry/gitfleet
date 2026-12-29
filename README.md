@@ -128,17 +128,18 @@ Useful flags for `sync`:
 - `--dry-run`: preview actions without executing `git` commands or lifecycle hooks
 - `--no-hooks`: skip configured `[hooks]` (`post_host` and `post_sync`) for the current run
 - `--include-archived` / `--include-forks`: override host-level filters for the current run
-- `-v` / `--verbose`: print detailed per-repository progress
-- `-q` / `--quiet`: suppress informational `stdout` output; emit errors to `stderr` only (mutually exclusive with `-v`/`--verbose`)
+- `-v` / `--verbose`: print detailed per-repository progress (including `up_to_date` and skipped entries)
+- `-q` / `--quiet`: suppress informational `stdout` output; emit errors to `stderr` only (mutually exclusive with `-v`/`--verbose` and `--json`)
+- `--json`: emit a machine-readable JSON summary object to `stdout` instead of human progress lines
 
 ### List tracked repositories
 
-Inspect repositories stored in the local registry (`--format` supports `table`, `json`, `paths`, and `names`):
+Inspect repositories stored in the local registry (`--format` supports `table`, `json`, `paths`, and `names`; `--json` is a shorthand for `--format json`):
 
 ```bash
 uv run gitfleet list
 uv run gitfleet list --visibility private --policy sync
-uv run gitfleet list --status error --format json
+uv run gitfleet list --status error --json
 uv run gitfleet list --format names
 uv run gitfleet list --policy sync --format paths | fzf
 ```
@@ -154,10 +155,11 @@ uv run gitfleet policy --host github.com owner/repo mirror
 
 ### View registry status summary
 
-Display aggregated counts per host (`TOTAL`, `SYNC`, `MIRROR`, `IGNORE`, `ARCHIVED`, `REMOVED`, `PENDING`, `ERRORS`):
+Display aggregated counts per host (`TOTAL`, `SYNC`, `MIRROR`, `IGNORE`, `ARCHIVED`, `REMOVED`, `PENDING`, `ERRORS`) as a table or `--json`:
 
 ```bash
 uv run gitfleet status
+uv run gitfleet status --json
 ```
 
 Status labels in `sync` progress output and `list` tables are highlighted with ANSI colors when `stdout`/`stderr` is attached to a TTY. Set `NO_COLOR=1` (or `TERM=dumb`) to disable color sequences.

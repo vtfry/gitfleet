@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import subprocess
 import tempfile
 import unittest
@@ -11,7 +12,7 @@ from unittest.mock import patch
 
 from gitfleet.models import HostConfig, RepoRecord
 from gitfleet.registry import HostRegistry
-from gitfleet.sync import sync_host_repos
+from gitfleet.sync import HostSyncStats, sync_host_repos
 
 
 def _make_record(
@@ -77,7 +78,7 @@ class SyncEngineTests(unittest.TestCase):
             patch("sys.stdout", buf),
             patch("gitfleet.sync._run_git") as mock_git,
         ):
-            has_errors = sync_host_repos(
+            stats = sync_host_repos(
                 registry=reg,
                 root_dir=self.root_dir,
                 host_cfg=self.host_cfg,
@@ -88,10 +89,12 @@ class SyncEngineTests(unittest.TestCase):
                 verbose=False,
             )
 
-        self.assertFalse(has_errors)
+        self.assertFalse(stats)
+        self.assertEqual(stats.planned, 1)
         mock_git.assert_not_called()
         output = buf.getvalue()
-        self.assertIn("dry-run sync: alice/app", output)
+        self.assertIn("~ dry-run sync", output)
+        self.assertIn("github.com/alice/app", output)
         self.assertNotIn("alice/ignored", output)
         self.assertNotIn("alice/old", output)
 
@@ -119,8 +122,12 @@ class SyncEngineTests(unittest.TestCase):
                 return _cp(args, returncode=0, stdout=" M README.md\n")
             return _cp(args, returncode=0)
 
-        with patch("gitfleet.sync._run_git", side_effect=fake_run_git):
-            has_errors = sync_host_repos(
+        out_buf = io.StringIO()
+        with (
+            patch("gitfleet.sync._run_git", side_effect=fake_run_git),
+            patch("sys.stdout", out_buf),
+        ):
+            stats = sync_host_repos(
                 registry=reg,
                 root_dir=self.root_dir,
                 host_cfg=self.host_cfg,
@@ -131,7 +138,15 @@ class SyncEngineTests(unittest.TestCase):
                 verbose=False,
             )
 
-        self.assertFalse(has_errors)
+        self.assertFalse(stats)
+        self.assertEqual(stats.counts["cloned"], 1)
+        self.assertEqual(stats.counts["dirty_skipped"], 1)
+        self.assertEqual(stats.counts["ignored"], 1)
+
+        out_text = out_buf.getvalue()
+        self.assertIn("C cloned", out_text)
+        self.assertIn("M dirty_skipped", out_text)
+
         self.assertEqual(reg.records["1"].last_sync_status, "cloned")
         self.assertIsNotNone(reg.records["1"].last_synced_at)
 
@@ -162,7 +177,7 @@ class SyncEngineTests(unittest.TestCase):
             return _cp(args, returncode=0)
 
         with patch("gitfleet.sync._run_git", side_effect=fake_run_git):
-            has_errors = sync_host_repos(
+            stats = sync_host_repos(
                 registry=reg,
                 root_dir=self.root_dir,
                 host_cfg=self.host_cfg,
@@ -173,7 +188,7 @@ class SyncEngineTests(unittest.TestCase):
                 verbose=False,
             )
 
-        self.assertFalse(has_errors)
+        self.assertFalse(stats)
         self.assertEqual(reg.records["1"].last_sync_status, "cloned")
         self.assertEqual(reg.records["2"].last_sync_status, "updated")
         self.assertTrue(any(cmd[:2] == ["clone", "--mirror"] for cmd in commands))
@@ -194,7 +209,7 @@ class SyncEngineTests(unittest.TestCase):
             return _cp(args, returncode=0)
 
         with patch("gitfleet.sync._run_git", side_effect=fake_run_git):
-            has_errors = sync_host_repos(
+            stats = sync_host_repos(
                 registry=reg,
                 root_dir=self.root_dir,
                 host_cfg=self.host_cfg,
@@ -206,7 +221,7 @@ class SyncEngineTests(unittest.TestCase):
                 repo_filter="alice/target",
             )
 
-        self.assertFalse(has_errors)
+        self.assertFalse(stats)
         self.assertEqual(reg.records["1"].last_sync_status, "pending")
         self.assertEqual(reg.records["2"].last_sync_status, "cloned")
         self.assertEqual(reg.records["2"].sync_policy, "ignore")
@@ -266,7 +281,7 @@ class SyncEngineTests(unittest.TestCase):
             patch("gitfleet.sync._run_git", side_effect=fake_timeout),
             patch("sys.stderr", stderr_buf),
         ):
-            has_errors = sync_host_repos(
+            stats = sync_host_repos(
                 registry=reg,
                 root_dir=self.root_dir,
                 host_cfg=self.host_cfg,
@@ -278,7 +293,7 @@ class SyncEngineTests(unittest.TestCase):
                 git_timeout=1200.0,
             )
 
-        self.assertTrue(has_errors)
+        self.assertTrue(stats)
         self.assertEqual(seen_timeouts, [1200.0])
         self.assertEqual(reg.records["1"].last_sync_status, "error")
         self.assertIn("git command timed out after 1200s", stderr_buf.getvalue())
@@ -360,12 +375,86 @@ class SyncEngineTests(unittest.TestCase):
         with (
             patch.dict("os.environ", {}, clear=True),
             patch("gitfleet.providers.create_provider", return_value=_StubProvider()),
-            patch("gitfleet.sync.sync_host_repos", return_value=False) as mock_sync,
+            patch("gitfleet.sync.sync_host_repos", return_value=HostSyncStats()) as mock_sync,
         ):
             code = main(["--config", str(cfg_path), "sync", "--timeout", "2400"])
 
         self.assertEqual(code, 0)
         self.assertEqual(mock_sync.call_args.kwargs["git_timeout"], 2400.0)
+
+    def test_cli_sync_json_and_concise_summary_outputs(self) -> None:
+        from gitfleet.cli import main
+        from gitfleet.models import RepoMeta
+
+        cfg_path = Path(self._tmp.name) / "config.toml"
+        cfg_path.write_text(
+            f'target_root = "{self.root_dir.as_posix()}"\n'
+            f'registry_dir = "{self.reg_path.parent.as_posix()}"\n\n'
+            '[[hosts]]\nhost = "github.com"\n',
+            encoding="utf-8",
+            newline="\n",
+        )
+
+        class _StubProvider:
+            def fetch_repos(self) -> list[RepoMeta]:
+                return [
+                    RepoMeta(
+                        remote_id="1",
+                        name="demo",
+                        full_name="alice/demo",
+                        clone_url_ssh="git@github.com:alice/demo.git",
+                        clone_url_https="https://github.com/alice/demo.git",
+                    )
+                ]
+
+        def fake_run_git(
+            args: list[str],
+            cwd: Path | None = None,
+            timeout: float | None = 900.0,
+        ) -> subprocess.CompletedProcess[str]:
+            if args[0] == "clone":
+                (Path(args[2]) / ".git").mkdir(parents=True, exist_ok=True)
+                return _cp(args, returncode=0)
+            if args == ["rev-parse", "HEAD"]:
+                return _cp(args, returncode=0, stdout="1111111\n")
+            return _cp(args, returncode=0)
+
+        json_out = io.StringIO()
+        err_out = io.StringIO()
+        with (
+            patch.dict("os.environ", {}, clear=True),
+            patch("shutil.which", return_value="/usr/bin/git"),
+            patch("gitfleet.providers.create_provider", return_value=_StubProvider()),
+            patch("gitfleet.sync._run_git", side_effect=fake_run_git),
+            patch("sys.stdout", json_out),
+            patch("sys.stderr", err_out),
+        ):
+            code = main(["sync", "-c", str(cfg_path), "--json"])
+
+        self.assertEqual(code, 0)
+        self.assertEqual(err_out.getvalue(), "")
+        payload = json.loads(json_out.getvalue())
+        self.assertEqual(payload["exit_code"], 0)
+        self.assertEqual(payload["totals"]["cloned"], 1)
+        self.assertEqual(payload["hosts"][0]["host"], "github.com")
+        self.assertEqual(payload["hosts"][0]["changed_repos"], 1)
+
+        # Second run in default human mode emits concise per-host summary line
+        human_out = io.StringIO()
+        with (
+            patch.dict("os.environ", {}, clear=True),
+            patch("shutil.which", return_value="/usr/bin/git"),
+            patch("gitfleet.providers.create_provider", return_value=_StubProvider()),
+            patch("gitfleet.sync._run_git", side_effect=fake_run_git),
+            patch("sys.stdout", human_out),
+        ):
+            code_2 = main(["sync", "-c", str(cfg_path)])
+
+        self.assertEqual(code_2, 0)
+        self.assertIn(
+            "github.com: 1 ok, 0 updated, 0 cloned, 0 dirty, 0 errors",
+            human_out.getvalue(),
+        )
 
     def test_keyboard_interrupt_marks_unfinished_and_saves_registry(self) -> None:
         from gitfleet.cli import main
@@ -514,7 +603,7 @@ class SyncEngineTests(unittest.TestCase):
             patch("gitfleet.sync._run_git") as mock_git,
             patch("sys.stderr", stderr_buf),
         ):
-            has_errors = sync_host_repos(
+            stats = sync_host_repos(
                 registry=reg,
                 root_dir=self.root_dir,
                 host_cfg=self.host_cfg,
@@ -525,7 +614,7 @@ class SyncEngineTests(unittest.TestCase):
                 verbose=False,
             )
 
-        self.assertTrue(has_errors)
+        self.assertTrue(stats)
         mock_git.assert_not_called()
         self.assertEqual(reg.records["1"].last_sync_status, "error")
         self.assertEqual(reg.records["2"].last_sync_status, "error")

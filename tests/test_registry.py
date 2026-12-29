@@ -147,6 +147,17 @@ class HostRegistryTests(unittest.TestCase):
         self.assertIn("PENDING", status_text)
         self.assertIn("TOTAL", status_text)
 
+        buf_status_json = io.StringIO()
+        with patch("sys.stdout", buf_status_json):
+            render_status_summary(loaded, output_format="json")
+        status_payload = json.loads(buf_status_json.getvalue())
+        self.assertEqual(len(status_payload["hosts"]), 1)
+        self.assertEqual(status_payload["hosts"][0]["host"], "github.com")
+        self.assertEqual(status_payload["hosts"][0]["total"], 2)
+        self.assertEqual(status_payload["hosts"][0]["pending"], 2)
+        self.assertEqual(status_payload["totals"]["total"], 2)
+        self.assertEqual(status_payload["totals"]["archived"], 1)
+
     def test_render_repo_list_filters_by_status_and_archived(self) -> None:
         reg = HostRegistry.load(self.reg_path, self.host_cfg)
         reg.merge_remote(

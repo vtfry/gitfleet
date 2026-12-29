@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -169,7 +170,7 @@ class CliParserTests(unittest.TestCase):
         self.assertIn("examples:", help_text)
         self.assertIn("gitfleet sync", help_text)
 
-    def test_quiet_and_pipe_formats_parsing(self) -> None:
+    def test_quiet_json_and_pipe_formats_parsing(self) -> None:
         parser = build_parser()
 
         sync_q = parser.parse_args(["sync", "-q"])
@@ -178,17 +179,28 @@ class CliParserTests(unittest.TestCase):
         sync_quiet = parser.parse_args(["sync", "--quiet"])
         self.assertTrue(sync_quiet.quiet)
 
+        sync_json = parser.parse_args(["sync", "--json"])
+        self.assertTrue(sync_json.json)
+
+        list_json = parser.parse_args(["list", "--json"])
+        self.assertEqual(list_json.output_format, "json")
+
+        status_json = parser.parse_args(["status", "--json"])
+        self.assertTrue(status_json.json)
+
         for fmt in ("paths", "names"):
             list_args = parser.parse_args(["list", "--format", fmt])
             self.assertEqual(list_args.output_format, fmt)
 
-    def test_sync_verbose_and_quiet_are_mutually_exclusive(self) -> None:
+    def test_sync_mutually_exclusive_output_flags(self) -> None:
         from gitfleet.cli import ExitCode, main
 
         for argv in (
             ["sync", "-v", "-q"],
             ["-v", "sync", "--quiet"],
             ["sync", "--verbose", "--quiet"],
+            ["sync", "-q", "--json"],
+            ["sync", "--quiet", "--json"],
         ):
             out = io.StringIO()
             err = io.StringIO()
@@ -265,6 +277,19 @@ class CliParserTests(unittest.TestCase):
             self.assertEqual(list_code, 0)
             expected = str((target_root / "github.com" / "alice" / "demo").resolve())
             self.assertEqual(list_out.getvalue().strip(), expected)
+
+            list_json_out = io.StringIO()
+            with patch("sys.stdout", list_json_out):
+                list_json_code = main(["list", "-c", str(cfg_path), "--json"])
+            self.assertEqual(list_json_code, 0)
+            self.assertEqual(json.loads(list_json_out.getvalue())[0]["full_name"], "alice/demo")
+
+            status_json_out = io.StringIO()
+            with patch("sys.stdout", status_json_out):
+                status_json_code = main(["status", "-c", str(cfg_path), "--json"])
+            self.assertEqual(status_json_code, 0)
+            status_data = json.loads(status_json_out.getvalue())
+            self.assertEqual(status_data["totals"]["total"], 1)
 
     def test_exit_code_enum_and_status_ansi_colors(self) -> None:
         import os
@@ -356,7 +381,7 @@ class CliParserTests(unittest.TestCase):
                 ) as mock_fetch_repo,
             ):
                 code = main(["sync", "-c", str(cfg_path), "--metadata-only", "-v"])
-            self.assertIn("[github.com] metadata refreshed (1 repos, 1 pinned)", out.getvalue())
+            self.assertIn("github.com: metadata refreshed (1 repos, 1 pinned)", out.getvalue())
             self.assertEqual(err.getvalue(), "")
 
             self.assertEqual(code, ExitCode.OK)
