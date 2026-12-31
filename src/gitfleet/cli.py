@@ -13,7 +13,12 @@ from enum import IntEnum
 from pathlib import Path
 
 from gitfleet import __version__
-from gitfleet.models import VALID_STATUSES, SyncPolicy, SyncStatus
+from gitfleet.models import (
+    VALID_STATUSES,
+    VALID_TRANSPORTS,
+    SyncPolicy,
+    SyncStatus,
+)
 
 __all__ = (
     "ExitCode",
@@ -101,9 +106,12 @@ def _build_common_parser() -> argparse.ArgumentParser:
 
 def build_parser() -> argparse.ArgumentParser:
     """Construct top-level CLI argument parser."""
+    from gitfleet.config import DEFAULT_INIT_CONFIG_PATH, SUPPORTED_PROVIDERS
+
     common = _build_common_parser()
     examples = (
         "examples:\n"
+        "  gitfleet init --provider github --owner octocat\n"
         "  gitfleet sync -c config.toml --host github.com -v\n"
         "  gitfleet sync --repo owner/repo --timeout 1800 -v\n"
         "  gitfleet list --visibility private --policy sync\n"
@@ -125,6 +133,115 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     subparsers = parser.add_subparsers(dest="command", required=True)
+
+    init_p = subparsers.add_parser(
+        "init",
+        help=f"Create a starter TOML configuration file (default: {DEFAULT_INIT_CONFIG_PATH})",
+    )
+    init_p.add_argument(
+        "path",
+        nargs="?",
+        type=Path,
+        default=None,
+        help=f"Target config file path (default: {DEFAULT_INIT_CONFIG_PATH})",
+    )
+    init_p.add_argument(
+        "-c",
+        "--config",
+        type=Path,
+        default=argparse.SUPPRESS,
+        help="Alternative way to specify target config file path",
+    )
+    init_p.add_argument(
+        "-f",
+        "--force",
+        action="store_true",
+        help="Overwrite target configuration file if it already exists",
+    )
+    init_p.add_argument(
+        "-I",
+        "--no-interactive",
+        action="store_true",
+        help="Do not prompt for input; use defaults for unspecified options",
+    )
+    init_p.add_argument(
+        "--provider",
+        choices=SUPPORTED_PROVIDERS,
+        default=None,
+        help="Git hosting provider (default: github)",
+    )
+    init_p.add_argument(
+        "--host",
+        default=argparse.SUPPRESS,
+        help="Git host domain (e.g. github.com or https://example.com)",
+    )
+    init_p.add_argument(
+        "--transport",
+        choices=tuple(sorted(VALID_TRANSPORTS)),
+        default=None,
+        help="Git clone/fetch transport protocol (default: ssh)",
+    )
+    init_p.add_argument(
+        "--owner",
+        default=None,
+        help="Restrict harvesting to a specific user, organization, or group",
+    )
+    init_p.add_argument(
+        "--token-env",
+        default=None,
+        help="Environment variable name storing the provider API token",
+    )
+    init_p.add_argument(
+        "--api-url",
+        default=None,
+        help="Override provider REST API base URL",
+    )
+    init_p.add_argument(
+        "--target-root",
+        default=None,
+        help="Root directory where repositories will be cloned",
+    )
+    init_p.add_argument(
+        "--registry-dir",
+        default=None,
+        help="Directory where per-host JSON registries will be stored",
+    )
+    init_p.add_argument(
+        "--include-archived",
+        action="store_true",
+        default=None,
+        help="Include archived repositories in generated host configuration",
+    )
+    init_p.add_argument(
+        "--include-forks",
+        action="store_true",
+        default=None,
+        help="Include forked repositories in generated host configuration",
+    )
+    init_p.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="Enable verbose diagnostic output",
+    )
+    init_p.add_argument(
+        "--log-file",
+        type=Path,
+        default=argparse.SUPPRESS,
+        help="Write error diagnostics to log file if initialization fails",
+    )
+    init_p.add_argument(
+        "--debug",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="Enable debug diagnostics and print full Python tracebacks on errors",
+    )
+    init_p.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit machine-readable JSON result to stdout",
+    )
 
     sync_p = subparsers.add_parser(
         "sync",
@@ -647,6 +764,176 @@ def cmd_policy(args: argparse.Namespace) -> int:
     return ExitCode.OK
 
 
+def _prompt_text(
+    label: str,
+    default: str | None = None,
+    *,
+    choices: tuple[str, ...] | None = None,
+) -> str | None:
+    suffix = f" [{default}]" if default else ""
+    while True:
+        try:
+            raw = input(f"{label}{suffix}: ")
+        except EOFError as exc:
+            from gitfleet.config import ConfigError
+
+            raise ConfigError("Initialization aborted: unexpected end of input") from exc
+
+        cleaned = raw.strip()
+        if not cleaned:
+            return default
+        if choices is None:
+            return cleaned
+
+        normalized = cleaned.lower()
+        if normalized in choices:
+            return normalized
+        print(
+            f"Invalid value {cleaned!r}. Choose from: {', '.join(choices)}.",
+            file=sys.stderr,
+        )
+
+
+def _prompt_yes_no(label: str, *, default: bool = False) -> bool:
+    hint = "[Y/n]" if default else "[y/N]"
+    while True:
+        try:
+            raw = input(f"{label} {hint}: ")
+        except EOFError as exc:
+            from gitfleet.config import ConfigError
+
+            raise ConfigError("Initialization aborted: unexpected end of input") from exc
+
+        cleaned = raw.strip().lower()
+        if not cleaned:
+            return default
+        if cleaned in {"y", "yes"}:
+            return True
+        if cleaned in {"n", "no"}:
+            return False
+        print(f"Please answer 'y' or 'n' (got {raw.strip()!r}).", file=sys.stderr)
+
+
+def cmd_init(args: argparse.Namespace) -> int:
+    """Handle 'gitfleet init' subcommand."""
+    from gitfleet.config import (
+        DEFAULT_INIT_CONFIG_PATH,
+        PROVIDER_DEFAULTS,
+        SUPPORTED_PROVIDERS,
+        ConfigError,
+        load_config,
+        write_initial_config,
+    )
+
+    if args.path is not None and args.config is not None:
+        raise ConfigError("Specify either positional path or -c/--config, not both")
+
+    output_path: Path | None = args.path if args.path is not None else args.config
+    target_display = DEFAULT_INIT_CONFIG_PATH if output_path is None else str(output_path)
+    resolved_target = (Path.cwd() / Path(target_display).expanduser()).resolve()
+    existed_before = resolved_target.exists()
+    if resolved_target.is_dir():
+        raise ConfigError(f"Target configuration path is a directory: {resolved_target}")
+    if existed_before and not args.force:
+        raise ConfigError(
+            f"Configuration file already exists: {resolved_target} (use --force to overwrite)"
+        )
+
+    provider: str | None = args.provider
+    host: str | None = args.host
+    transport: str | None = args.transport
+    owner: str | None = args.owner
+    token_env: str | None = args.token_env
+    api_url: str | None = args.api_url
+    target_root: str | None = args.target_root
+    registry_dir: str | None = args.registry_dir
+    include_archived: bool | None = args.include_archived
+    include_forks: bool | None = args.include_forks
+
+    has_config_flags = any(
+        val is not None
+        for val in (
+            provider,
+            host,
+            transport,
+            owner,
+            token_env,
+            api_url,
+            target_root,
+            registry_dir,
+            include_archived,
+            include_forks,
+        )
+    )
+    # Disable prompts automatically when flags are passed or stdin is not a TTY.
+    interactive = not args.no_interactive and not has_config_flags and sys.stdin.isatty()
+
+    if interactive:
+        print(f"Initializing {target_display} (press Enter to accept [default]):")
+        allowed_providers = "/".join(SUPPORTED_PROVIDERS)
+        picked_provider = (
+            _prompt_text(
+                f"Provider ({allowed_providers})",
+                "github",
+                choices=SUPPORTED_PROVIDERS,
+            )
+            or "github"
+        )
+        norm_provider = picked_provider.strip().lower()
+        if norm_provider not in PROVIDER_DEFAULTS:
+            allowed = ", ".join(SUPPORTED_PROVIDERS)
+            raise ConfigError(f"init: 'provider' must be one of: {allowed}")
+        provider = norm_provider
+        default_host = PROVIDER_DEFAULTS[norm_provider].host
+        host = _prompt_text("Host", default_host)
+        transport = _prompt_text(
+            "Transport (ssh/https)",
+            "ssh",
+            choices=tuple(sorted(VALID_TRANSPORTS)),
+        )
+        owner = _prompt_text("Owner (optional, leave empty for authenticated user)")
+        target_root = _prompt_text("Target root (optional, leave empty for platform default)")
+        include_archived = _prompt_yes_no("Include archived repositories?", default=False)
+        include_forks = _prompt_yes_no("Include forked repositories?", default=False)
+
+    created_path = write_initial_config(
+        output_path,
+        force=bool(args.force),
+        provider=provider or "github",
+        host=host,
+        transport=transport or "ssh",
+        owner=owner,
+        token_env=token_env,
+        api_url=api_url,
+        target_root=target_root,
+        registry_dir=registry_dir,
+        include_archived=bool(include_archived),
+        include_forks=bool(include_forks),
+    )
+
+    loaded_cfg = load_config(created_path)
+    host_cfg = loaded_cfg.hosts[0]
+    status_label = "overwritten" if existed_before else "created"
+    if getattr(args, "json", False):
+        payload = {
+            "status": status_label,
+            "config_path": str(created_path),
+            "provider": host_cfg.provider,
+            "host": host_cfg.host,
+            "transport": str(host_cfg.transport),
+            "token_env": host_cfg.token_env,
+            "api_url": host_cfg.api_url,
+            "owner": host_cfg.owner,
+        }
+        print(json.dumps(payload, indent=2))
+    else:
+        action = "Overwrote" if existed_before else "Initialized"
+        print(f"{action} gitfleet config at {created_path}")
+        print(f"Export {host_cfg.token_env} and run 'gitfleet sync' to start harvesting.")
+
+    return ExitCode.OK
+
+
 def cmd_status(args: argparse.Namespace) -> int:
     """Handle 'gitfleet status' subcommand."""
     from gitfleet.registry import load_all_registries, render_status_summary
@@ -717,6 +1004,7 @@ def main(argv: list[str] | None = None) -> int:
     args = _apply_shared_defaults(parser.parse_args(argv))
 
     handlers = {
+        "init": cmd_init,
         "sync": cmd_sync,
         "list": cmd_list,
         "policy": cmd_policy,

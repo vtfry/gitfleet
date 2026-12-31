@@ -524,6 +524,202 @@ class CliParserTests(unittest.TestCase):
             self.assertIn("ConfigError:", log_text)
             self.assertIn("Traceback (most recent call last):", log_text)
 
+    def test_init_non_interactive_flags_json_and_env_isolation(self) -> None:
+        import os
+        import tempfile
+
+        from gitfleet.cli import ExitCode, main
+        from gitfleet.config import load_config
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work_dir = Path(tmp)
+            out = io.StringIO()
+            err = io.StringIO()
+            with (
+                patch("pathlib.Path.cwd", return_value=work_dir),
+                patch("sys.stdout", out),
+                patch("sys.stderr", err),
+                patch.dict(
+                    os.environ,
+                    {
+                        "GITFLEET_CONFIG": str(work_dir / "env-ignored.toml"),
+                        "GITFLEET_TARGET_ROOT": str(work_dir / "env-ignored-repos"),
+                    },
+                    clear=False,
+                ),
+            ):
+                code = main(
+                    [
+                        "init",
+                        "--provider",
+                        "gitlab",
+                        "--host",
+                        "git.company.local",
+                        "--transport",
+                        "https",
+                        "--owner",
+                        "platform-team",
+                        "--target-root",
+                        "./fleet-repos",
+                        "--registry-dir",
+                        "./fleet-reg",
+                        "--include-archived",
+                        "--include-forks",
+                        "--json",
+                    ]
+                )
+
+            self.assertEqual(code, ExitCode.OK)
+            self.assertEqual(err.getvalue(), "")
+            self.assertFalse((work_dir / "env-ignored.toml").exists())
+
+            payload = json.loads(out.getvalue())
+            expected_cfg = (work_dir / ".local" / "gitfleet.toml").resolve()
+            self.assertEqual(payload["status"], "created")
+            self.assertEqual(payload["config_path"], str(expected_cfg))
+            self.assertEqual(payload["provider"], "gitlab")
+            self.assertEqual(payload["host"], "git.company.local")
+            self.assertEqual(payload["transport"], "https")
+            self.assertEqual(payload["token_env"], "GITLAB_TOKEN")
+            self.assertEqual(payload["api_url"], "https://git.company.local/api/v4")
+            self.assertEqual(payload["owner"], "platform-team")
+
+            loaded = load_config(expected_cfg)
+            self.assertEqual(loaded.target_root, (work_dir / "fleet-repos").resolve())
+            self.assertEqual(loaded.registry_dir, (work_dir / "fleet-reg").resolve())
+            self.assertTrue(loaded.hosts[0].include_archived)
+            self.assertTrue(loaded.hosts[0].include_forks)
+
+    def test_init_overwrite_protection_force_and_conflicting_paths(self) -> None:
+        import tempfile
+
+        from gitfleet.cli import ExitCode, main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work_dir = Path(tmp)
+            with (
+                patch("pathlib.Path.cwd", return_value=work_dir),
+                patch("sys.stdout", io.StringIO()),
+                patch("sys.stderr", io.StringIO()),
+            ):
+                first = main(["init", "-I"])
+            self.assertEqual(first, ExitCode.OK)
+
+            err_exists = io.StringIO()
+            with (
+                patch("pathlib.Path.cwd", return_value=work_dir),
+                patch("sys.stdout", io.StringIO()),
+                patch("sys.stderr", err_exists),
+            ):
+                second = main(["init", "--no-interactive"])
+            self.assertEqual(second, ExitCode.USAGE_OR_CONFIG_ERROR)
+            self.assertIn("--force", err_exists.getvalue())
+
+            forced_out = io.StringIO()
+            with (
+                patch("pathlib.Path.cwd", return_value=work_dir),
+                patch("sys.stdout", forced_out),
+                patch("sys.stderr", io.StringIO()),
+            ):
+                forced = main(["init", "-I", "--force", "--provider", "forgejo"])
+            self.assertEqual(forced, ExitCode.OK)
+            self.assertIn("Overwrote gitfleet config at", forced_out.getvalue())
+
+            err_conflict = io.StringIO()
+            with (
+                patch("pathlib.Path.cwd", return_value=work_dir),
+                patch("sys.stdout", io.StringIO()),
+                patch("sys.stderr", err_conflict),
+            ):
+                conflict = main(["init", "a.toml", "-c", "b.toml"])
+            self.assertEqual(conflict, ExitCode.USAGE_OR_CONFIG_ERROR)
+            self.assertIn("not both", err_conflict.getvalue())
+
+    def test_init_interactive_prompts_and_eof_abort(self) -> None:
+        import tempfile
+
+        from gitfleet.cli import ExitCode, main
+        from gitfleet.config import load_config
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work_dir = Path(tmp)
+            answers = [
+                "forgej",  # typo -> re-prompted
+                "   ",  # provider -> default github
+                "",  # host -> default github.com
+                "https",  # transport -> https
+                "octocat",  # owner -> octocat
+                "./my-repos",  # target_root -> ./my-repos
+                "maybe",  # typo -> re-prompted
+                "yes",  # include_archived -> True
+                "n",  # include_forks -> False
+            ]
+            out = io.StringIO()
+            err_retry = io.StringIO()
+            with (
+                patch("pathlib.Path.cwd", return_value=work_dir),
+                patch("sys.stdin.isatty", return_value=True),
+                patch("builtins.input", side_effect=answers),
+                patch("sys.stdout", out),
+                patch("sys.stderr", err_retry),
+            ):
+                code = main(["init"])
+
+            self.assertEqual(code, ExitCode.OK)
+            self.assertIn("Initializing .local/gitfleet.toml", out.getvalue())
+            self.assertIn("Initialized gitfleet config at", out.getvalue())
+            self.assertIn("Invalid value 'forgej'", err_retry.getvalue())
+            self.assertIn("Please answer 'y' or 'n'", err_retry.getvalue())
+            loaded = load_config(work_dir / ".local" / "gitfleet.toml")
+            self.assertEqual(loaded.hosts[0].provider, "github")
+            self.assertEqual(loaded.hosts[0].transport, "https")
+            self.assertEqual(loaded.hosts[0].owner, "octocat")
+            self.assertTrue(loaded.hosts[0].include_archived)
+            self.assertFalse(loaded.hosts[0].include_forks)
+
+            err_tty_exists = io.StringIO()
+            with (
+                patch("pathlib.Path.cwd", return_value=work_dir),
+                patch("sys.stdin.isatty", return_value=True),
+                patch("builtins.input", side_effect=AssertionError("input() must not run")),
+                patch("sys.stdout", io.StringIO()),
+                patch("sys.stderr", err_tty_exists),
+            ):
+                tty_exists_code = main(["init"])
+            self.assertEqual(tty_exists_code, ExitCode.USAGE_OR_CONFIG_ERROR)
+            self.assertIn("--force", err_tty_exists.getvalue())
+
+            err_eof = io.StringIO()
+            with (
+                patch("pathlib.Path.cwd", return_value=work_dir),
+                patch("sys.stdin.isatty", return_value=True),
+                patch("builtins.input", side_effect=EOFError),
+                patch("sys.stdout", io.StringIO()),
+                patch("sys.stderr", err_eof),
+            ):
+                eof_code = main(["init", "--force"])
+            self.assertEqual(eof_code, ExitCode.USAGE_OR_CONFIG_ERROR)
+            self.assertIn("aborted", err_eof.getvalue())
+
+    def test_missing_config_error_suggests_gitfleet_init(self) -> None:
+        import os
+        import tempfile
+
+        from gitfleet.cli import ExitCode, main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work_dir = Path(tmp)
+            err = io.StringIO()
+            with (
+                patch("pathlib.Path.cwd", return_value=work_dir),
+                patch("sys.stderr", err),
+                patch.dict(os.environ, {}, clear=True),
+            ):
+                code = main(["status"])
+
+            self.assertEqual(code, ExitCode.USAGE_OR_CONFIG_ERROR)
+            self.assertIn("gitfleet init", err.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

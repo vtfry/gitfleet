@@ -1,4 +1,7 @@
 # gitfleet configuration example
+# Generate a starter config interactively or via flags:
+#   gitfleet init --provider github --owner octocat
+#
 # Auto-discovery order (when -c/--config and GITFLEET_CONFIG are unset):
 #   1. .local/gitfleet.toml
 #   2. .local/config.toml

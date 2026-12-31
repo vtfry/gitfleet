@@ -37,11 +37,15 @@ uv run gitfleet --help
 
 ## Configuration
 
-Copy `config.example.toml` to `.local/gitfleet.toml` (or `config.toml`) and adjust paths and host entries:
+Generate a starter `.local/gitfleet.toml` with `gitfleet init` (interactive in a TTY or non-interactive with flags), or copy `config.example.toml`:
 
 ```bash
-cp config.example.toml config.toml
+uv run gitfleet init
+# Or non-interactive one-liner:
+uv run gitfleet init --provider github --owner octocat
 ```
+
+`gitfleet init` intentionally ignores `GITFLEET_*` environment variables (except `GITFLEET_DEBUG`) so existing shell defaults never overwrite or redirect newly initialized configurations.
 
 When `-c`/`--config` and `GITFLEET_CONFIG` are not set, `gitfleet` searches the current working directory in priority order:
 
@@ -105,7 +109,31 @@ If `owner` is set on a host entry, public repositories for that user, organizati
 
 ## CLI Usage
 
-Both `gitfleet` and the short `gf` alias are installed as entrypoints. Shared options `-c`/`--config <path>`, `-v`/`--verbose`, `--debug`, `--host <host>`, and `--log-file <path>` can be placed either before or after any subcommand (`sync`, `list`, `policy`, `status`). Passing `--debug` (or setting `GITFLEET_DEBUG=1`) prints full Python tracebacks to `stderr` and writes debug diagnostics to the log file; when `--log-file` or `GITFLEET_LOG_FILE` is set, early configuration and lock errors are also recorded in that log file.
+Both `gitfleet` and the short `gf` alias are installed as entrypoints. Shared options `-c`/`--config <path>`, `-v`/`--verbose`, `--debug`, `--host <host>`, and `--log-file <path>` can be placed either before or after any subcommand (`init`, `sync`, `list`, `policy`, `status`). Passing `--debug` (or setting `GITFLEET_DEBUG=1`) prints full Python tracebacks to `stderr` and writes debug diagnostics to the log file; when `--log-file` or `GITFLEET_LOG_FILE` is set, early configuration and lock errors are also recorded in that log file.
+
+### Initialize configuration
+
+Create a validated starter TOML configuration file (default `.local/gitfleet.toml`):
+
+```bash
+uv run gitfleet init
+uv run gitfleet init --provider gitlab --host example.com --transport https --owner my-group
+uv run gitfleet init -I --force --json
+```
+
+Key options for `init`:
+
+- `[path]` or `-c`/`--config <path>`: target configuration path (default: `.local/gitfleet.toml`; mutually exclusive)
+- `-I` / `--no-interactive`: disable interactive prompts and use defaults for omitted options
+- `-f` / `--force`: overwrite an existing configuration file
+- `--provider <name>`: `github` (default), `gitlab`, `gitea`, or `forgejo`
+- `--host <domain>`: Git host domain (automatically derives self-hosted `api_url` when customized)
+- `--transport <proto>`: `ssh` (default) or `https`
+- `--owner <name>`: restrict harvesting to a user, organization, or group
+- `--token-env <var>` / `--api-url <url>`: override default token variable or API endpoint
+- `--target-root <dir>` / `--registry-dir <dir>`: set repository clone root and JSON registry directory
+- `--include-archived` / `--include-forks`: include archived or forked repositories
+- `--json`: emit a machine-readable JSON summary to `stdout`
 
 ### Synchronize repositories
 

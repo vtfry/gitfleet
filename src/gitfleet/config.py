@@ -9,7 +9,8 @@ import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Final
+from types import MappingProxyType
+from typing import Any, Final, Literal
 
 from gitfleet.models import (
     DEFAULT_GIT_TIMEOUT,
@@ -30,14 +31,26 @@ from gitfleet.models import (
 __all__ = (
     "DEFAULT_API_URLS",
     "DEFAULT_CONFIG_CANDIDATES",
+    "DEFAULT_HOSTS",
+    "DEFAULT_INIT_CONFIG_PATH",
     "DEFAULT_TOKEN_ENVS",
+    "PROVIDER_DEFAULTS",
+    "SUPPORTED_PROVIDERS",
     "CliOverrides",
     "ConfigError",
+    "ProviderDefaults",
+    "ProviderName",
     "discover_config_path",
     "load_config",
+    "render_initial_config",
     "resolve_fallback_log_file",
     "resolve_runtime_config",
+    "write_initial_config",
 )
+
+ProviderName = Literal["github", "gitlab", "gitea", "forgejo"]
+
+DEFAULT_INIT_CONFIG_PATH: Final[str] = ".local/gitfleet.toml"
 
 DEFAULT_CONFIG_CANDIDATES: Final[tuple[str, ...]] = (
     ".local/gitfleet.toml",
@@ -48,22 +61,74 @@ DEFAULT_CONFIG_CANDIDATES: Final[tuple[str, ...]] = (
     "config.toml",
 )
 
-DEFAULT_API_URLS: Final[dict[str, str]] = {
-    "github": "https://api.github.com",
-    "gitlab": "https://gitlab.com/api/v4",
-    "gitea": "https://gitea.com/api/v1",
-    "forgejo": "https://codeberg.org/api/v1",
-}
 
-DEFAULT_TOKEN_ENVS: Final[dict[str, str]] = {
-    "github": "GITHUB_TOKEN",
-    "gitlab": "GITLAB_TOKEN",
-    "gitea": "GITEA_TOKEN",
-    "forgejo": "FORGEJO_TOKEN",
-}
+@dataclass(frozen=True, slots=True)
+class ProviderDefaults:
+    """Default connection settings for a built-in Git hosting provider."""
+
+    host: str
+    api_url: str
+    # REST API prefix used when scaffolding self-hosted instances (e.g., GitHub Enterprise /api/v3)
+    api_path: str
+    token_env: str
+
+
+# Expose immutable mapping views so module-level defaults cannot be mutated at runtime.
+PROVIDER_DEFAULTS: Final[MappingProxyType[ProviderName, ProviderDefaults]] = MappingProxyType(
+    {
+        "github": ProviderDefaults(
+            host="github.com",
+            api_url="https://api.github.com",
+            api_path="/api/v3",
+            token_env="GITHUB_TOKEN",
+        ),
+        "gitlab": ProviderDefaults(
+            host="gitlab.com",
+            api_url="https://gitlab.com",
+            api_path="/api/v4",
+            token_env="GITLAB_TOKEN",
+        ),
+        "gitea": ProviderDefaults(
+            host="gitea.com",
+            api_url="https://gitea.com",
+            api_path="/api/v1",
+            token_env="GITEA_TOKEN",
+        ),
+        "forgejo": ProviderDefaults(
+            host="codeberg.org",
+            api_url="https://codeberg.org",
+            api_path="/api/v1",
+            token_env="FORGEJO_TOKEN",
+        ),
+    }
+)
+
+SUPPORTED_PROVIDERS: Final[tuple[ProviderName, ...]] = tuple(PROVIDER_DEFAULTS)
+DEFAULT_HOSTS: Final[MappingProxyType[ProviderName, str]] = MappingProxyType(
+    {name: cfg.host for name, cfg in PROVIDER_DEFAULTS.items()}
+)
+DEFAULT_API_URLS: Final[MappingProxyType[ProviderName, str]] = MappingProxyType(
+    {name: cfg.api_url for name, cfg in PROVIDER_DEFAULTS.items()}
+)
+DEFAULT_TOKEN_ENVS: Final[MappingProxyType[ProviderName, str]] = MappingProxyType(
+    {name: cfg.token_env for name, cfg in PROVIDER_DEFAULTS.items()}
+)
 
 _TRUTHY_ENV: Final[frozenset[str]] = frozenset({"1", "true", "yes", "on"})
 _FALSY_ENV: Final[frozenset[str]] = frozenset({"0", "false", "no", "off"})
+
+_TOML_ESCAPE_TABLE: Final[dict[int, str]] = str.maketrans(
+    {
+        **{chr(cp): f"\\u{cp:04x}" for cp in (*range(0x20), 0x7F)},
+        "\\": "\\\\",
+        '"': '\\"',
+        "\b": "\\b",
+        "\t": "\\t",
+        "\n": "\\n",
+        "\f": "\\f",
+        "\r": "\\r",
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -233,7 +298,12 @@ def discover_config_path(
         raise ConfigError(f"Failed to access configuration path in {work_dir}: {exc}") from exc
 
     searched_list = ", ".join(DEFAULT_CONFIG_CANDIDATES)
-    raise ConfigError(f"No configuration file found in {work_dir} (searched: {searched_list})")
+    raise ConfigError(
+        f"No configuration file found in {work_dir}\n"
+        f"Searched: {searched_list}\n\n"
+        f"Run 'gitfleet init' to create '{DEFAULT_INIT_CONFIG_PATH}', "
+        "or pass '-c <path>' / set GITFLEET_CONFIG."
+    )
 
 
 def _parse_host(raw_host: Any, index: int) -> HostConfig:
@@ -265,10 +335,13 @@ def _parse_host(raw_host: Any, index: int) -> HostConfig:
         context,
     )
 
-    default_token_env = DEFAULT_TOKEN_ENVS.get(provider, "GITFLEET_TOKEN")
+    if provider in PROVIDER_DEFAULTS:
+        default_token_env = PROVIDER_DEFAULTS[provider].token_env
+        default_api_url = _default_api_url_for_host(provider, host)
+    else:
+        default_token_env = "GITFLEET_TOKEN"
+        default_api_url = f"https://{host}/api/v1"
     token_env = _parse_str(raw_host.get("token_env", default_token_env), "token_env", context)
-
-    default_api_url = DEFAULT_API_URLS.get(provider, f"https://{host}/api/v1")
     api_url = _parse_str(raw_host.get("api_url", default_api_url), "api_url", context).rstrip("/")
 
     raw_owner = raw_host.get("owner")
@@ -626,3 +699,193 @@ def resolve_runtime_config(
         config_path=base_cfg.config_path,
         hooks=base_cfg.hooks,
     )
+
+
+def _format_toml_str(value: str) -> str:
+    # Use a single-pass translation table covering all TOML v1.0.0 control characters.
+    return f'"{value.translate(_TOML_ESCAPE_TABLE)}"'
+
+
+def _default_api_url_for_host(provider: ProviderName, host: str) -> str:
+    defaults = PROVIDER_DEFAULTS[provider]
+    if host == defaults.host:
+        return defaults.api_url
+    return f"https://{host}{defaults.api_path}"
+
+
+def render_initial_config(
+    *,
+    provider: str = "github",
+    host: str | None = None,
+    transport: str = "ssh",
+    owner: str | None = None,
+    token_env: str | None = None,
+    api_url: str | None = None,
+    target_root: str | None = None,
+    registry_dir: str | None = None,
+    include_archived: bool = False,
+    include_forks: bool = False,
+) -> str:
+    """Render a validated starter TOML configuration string for 'gitfleet init'.
+
+    Raises:
+        ConfigError: If any supplied parameter fails validation.
+    """
+    norm_provider = _parse_str(provider, "provider", "init").lower()
+    if norm_provider not in PROVIDER_DEFAULTS:
+        allowed = ", ".join(SUPPORTED_PROVIDERS)
+        raise ConfigError(f"init: 'provider' must be one of: {allowed}")
+    defaults = PROVIDER_DEFAULTS[norm_provider]
+
+    norm_host = (
+        defaults.host if host is None or not host.strip() else _parse_str(host, "host", "init")
+    )
+
+    norm_transport = _parse_str(transport, "transport", "init").lower()
+    if norm_transport not in VALID_TRANSPORTS:
+        allowed = ", ".join(sorted(VALID_TRANSPORTS))
+        raise ConfigError(f"init: 'transport' must be one of: {allowed}")
+
+    norm_owner: str | None = None
+    if owner is not None and owner.strip():
+        norm_owner = _parse_str(owner, "owner", "init")
+
+    norm_token_env = (
+        defaults.token_env
+        if token_env is None or not token_env.strip()
+        else _parse_str(token_env, "token_env", "init")
+    )
+
+    norm_api_url = (
+        _default_api_url_for_host(norm_provider, norm_host)
+        if api_url is None or not api_url.strip()
+        else _parse_str(api_url, "api_url", "init").rstrip("/")
+    )
+
+    norm_target_root: str | None = None
+    if target_root is not None and target_root.strip():
+        norm_target_root = _parse_str(target_root, "target_root", "init")
+
+    norm_registry_dir: str | None = None
+    if registry_dir is not None and registry_dir.strip():
+        norm_registry_dir = _parse_str(registry_dir, "registry_dir", "init")
+
+    lines: list[str] = [
+        "# gitfleet configuration generated by 'gitfleet init'",
+        f"# Export your API token before syncing private repositories: {norm_token_env}",
+        "",
+    ]
+
+    if norm_target_root is not None:
+        lines.append(f"target_root = {_format_toml_str(norm_target_root)}")
+    else:
+        lines.extend(
+            [
+                '# Root directory where repositories are cloned (default: "~/repos" or "d:/repos")',
+                '# target_root = "~/repos"',
+            ]
+        )
+
+    if norm_registry_dir is not None:
+        lines.append(f"registry_dir = {_format_toml_str(norm_registry_dir)}")
+    else:
+        lines.extend(
+            [
+                "# Directory storing per-host JSON registries",
+                '# (default: "<target_root>/_meta/registry")',
+                '# registry_dir = "~/repos/_meta/registry"',
+            ]
+        )
+
+    lines.extend(
+        [
+            "",
+            "[[hosts]]",
+            f"host = {_format_toml_str(norm_host)}",
+            f"provider = {_format_toml_str(norm_provider)}",
+            f"transport = {_format_toml_str(norm_transport)}",
+            f"token_env = {_format_toml_str(norm_token_env)}",
+            f"api_url = {_format_toml_str(norm_api_url)}",
+            f"include_archived = {'true' if include_archived else 'false'}",
+            f"include_forks = {'true' if include_forks else 'false'}",
+        ]
+    )
+
+    if norm_owner is not None:
+        lines.append(f"owner = {_format_toml_str(norm_owner)}")
+    else:
+        lines.append('# owner = "your-username-or-org"')
+
+    lines.append("")
+    content = "\n".join(lines)
+
+    try:
+        tomllib.loads(content)
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigError(f"Generated invalid TOML configuration: {exc}") from exc
+
+    return content
+
+
+def write_initial_config(
+    output_path: Path | None = None,
+    *,
+    cwd: Path | None = None,
+    force: bool = False,
+    provider: str = "github",
+    host: str | None = None,
+    transport: str = "ssh",
+    owner: str | None = None,
+    token_env: str | None = None,
+    api_url: str | None = None,
+    target_root: str | None = None,
+    registry_dir: str | None = None,
+    include_archived: bool = False,
+    include_forks: bool = False,
+) -> Path:
+    """Create and validate a starter TOML configuration file on disk.
+
+    Environment variables (GITFLEET_*) are intentionally ignored during initialization.
+
+    Raises:
+        ConfigError: If the file already exists without ``force=True``, parameters are
+            invalid, or filesystem operations fail.
+    """
+    # Resolve strictly against cwd/output_path; never inherit GITFLEET_CONFIG or other env vars
+    work_dir = Path.cwd() if cwd is None else cwd
+    raw_target = DEFAULT_INIT_CONFIG_PATH if output_path is None else str(output_path)
+
+    try:
+        target_path = _resolve_path(raw_target, work_dir)
+    except OSError as exc:
+        raise ConfigError(f"Failed to resolve target configuration path: {exc}") from exc
+
+    if target_path.exists() and not force:
+        raise ConfigError(
+            f"Configuration file already exists: {target_path} (use --force to overwrite)"
+        )
+    if target_path.is_dir():
+        raise ConfigError(f"Target configuration path is a directory: {target_path}")
+
+    content = render_initial_config(
+        provider=provider,
+        host=host,
+        transport=transport,
+        owner=owner,
+        token_env=token_env,
+        api_url=api_url,
+        target_root=target_root,
+        registry_dir=registry_dir,
+        include_archived=include_archived,
+        include_forks=include_forks,
+    )
+
+    try:
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        with target_path.open("w", encoding="utf-8", newline="\n") as fh:
+            fh.write(content)
+    except OSError as exc:
+        raise ConfigError(f"Failed to write configuration file {target_path}: {exc}") from exc
+
+    load_config(target_path)
+    return target_path

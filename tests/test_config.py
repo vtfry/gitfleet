@@ -9,11 +9,14 @@ from unittest.mock import patch
 
 from gitfleet.config import (
     DEFAULT_CONFIG_CANDIDATES,
+    PROVIDER_DEFAULTS,
     CliOverrides,
     ConfigError,
     discover_config_path,
     load_config,
+    render_initial_config,
     resolve_runtime_config,
+    write_initial_config,
 )
 
 
@@ -327,7 +330,9 @@ class LayeredConfigTests(unittest.TestCase):
     def test_autodiscovery_raises_when_no_candidates_exist(self) -> None:
         with self.assertRaises(ConfigError) as ctx:
             discover_config_path(env={}, cwd=self.tmp_dir)
-        self.assertIn(".local/gitfleet.toml", str(ctx.exception))
+        msg = str(ctx.exception)
+        self.assertIn(".local/gitfleet.toml", msg)
+        self.assertIn("gitfleet init", msg)
 
     def test_local_dir_config_resolves_relative_paths_from_project_root(self) -> None:
         cfg_path = self._write_rel(
@@ -449,6 +454,113 @@ class LayeredConfigTests(unittest.TestCase):
         ):
             with self.assertRaises(ConfigError):
                 resolve_runtime_config(env=bad_env, cwd=self.tmp_dir)
+
+
+class InitConfigTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp_dir = Path(self._tmp.name)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_render_initial_config_for_all_builtin_providers(self) -> None:
+        for provider_name, defaults in PROVIDER_DEFAULTS.items():
+            rendered = render_initial_config(provider=provider_name)
+            cfg_path = self.tmp_dir / f"{provider_name}.toml"
+            cfg_path.write_text(rendered, encoding="utf-8", newline="\n")
+            loaded = load_config(cfg_path)
+
+            self.assertEqual(len(loaded.hosts), 1)
+            host_cfg = loaded.hosts[0]
+            self.assertEqual(host_cfg.provider, provider_name)
+            self.assertEqual(host_cfg.host, defaults.host)
+            self.assertEqual(host_cfg.api_url, defaults.api_url)
+            self.assertEqual(host_cfg.token_env, defaults.token_env)
+            self.assertEqual(host_cfg.transport, "ssh")
+            self.assertFalse(host_cfg.include_archived)
+            self.assertFalse(host_cfg.include_forks)
+            self.assertIsNone(host_cfg.owner)
+
+    def test_render_initial_config_self_hosted_and_special_characters(self) -> None:
+        rendered = render_initial_config(
+            provider="github",
+            host="github.enterprise.local",
+            transport="https",
+            owner='org\\team-"alpha"\x00\x1b',
+            target_root="./custom-repos",
+            registry_dir="./custom-registry",
+            include_archived=True,
+            include_forks=True,
+        )
+        cfg_path = self.tmp_dir / "enterprise.toml"
+        cfg_path.write_text(rendered, encoding="utf-8", newline="\n")
+        loaded = load_config(cfg_path)
+
+        self.assertEqual(loaded.target_root, (self.tmp_dir / "custom-repos").resolve())
+        self.assertEqual(loaded.registry_dir, (self.tmp_dir / "custom-registry").resolve())
+        host_cfg = loaded.hosts[0]
+        self.assertEqual(host_cfg.host, "github.enterprise.local")
+        self.assertEqual(host_cfg.api_url, "https://github.enterprise.local/api/v3")
+        self.assertEqual(host_cfg.transport, "https")
+        self.assertEqual(host_cfg.owner, 'org\\team-"alpha"\x00\x1b')
+        self.assertTrue(host_cfg.include_archived)
+        self.assertTrue(host_cfg.include_forks)
+
+        gl_rendered = render_initial_config(
+            provider="gitlab",
+            host="gitlab.company.local",
+            api_url="https://company.local/",
+        )
+        gl_path = self.tmp_dir / "gitlab-custom.toml"
+        gl_path.write_text(gl_rendered, encoding="utf-8", newline="\n")
+        gl_loaded = load_config(gl_path)
+        self.assertEqual(gl_loaded.hosts[0].api_url, "https://company.local")
+
+    def test_render_initial_config_validation_errors(self) -> None:
+        with self.assertRaises(ConfigError):
+            render_initial_config(provider="bitbucket")
+        with self.assertRaises(ConfigError):
+            render_initial_config(transport="ftp")
+        with self.assertRaises(ConfigError):
+            render_initial_config(provider="   ")
+
+    def test_write_initial_config_defaults_overwrite_and_env_isolation(self) -> None:
+        with patch.dict(
+            "os.environ",
+            {
+                "GITFLEET_CONFIG": str(self.tmp_dir / "ignored-env.toml"),
+                "GITFLEET_TARGET_ROOT": str(self.tmp_dir / "ignored-repos"),
+            },
+            clear=False,
+        ):
+            created = write_initial_config(cwd=self.tmp_dir)
+
+        expected_path = (self.tmp_dir / ".local" / "gitfleet.toml").resolve()
+        self.assertEqual(created, expected_path)
+        self.assertTrue(expected_path.is_file())
+        self.assertFalse((self.tmp_dir / "ignored-env.toml").exists())
+
+        with self.assertRaises(ConfigError) as exists_ctx:
+            write_initial_config(cwd=self.tmp_dir)
+        self.assertIn("--force", str(exists_ctx.exception))
+
+        overwritten = write_initial_config(
+            cwd=self.tmp_dir,
+            force=True,
+            provider="gitlab",
+            owner="acme-group",
+        )
+        self.assertEqual(overwritten, expected_path)
+        loaded = load_config(overwritten)
+        self.assertEqual(loaded.hosts[0].provider, "gitlab")
+        self.assertEqual(loaded.hosts[0].owner, "acme-group")
+
+        dir_target = self.tmp_dir / "existing-dir"
+        dir_target.mkdir()
+        with self.assertRaises(ConfigError) as dir_ctx:
+            write_initial_config(dir_target, cwd=self.tmp_dir, force=True)
+        self.assertIn("directory", str(dir_ctx.exception))
 
 
 if __name__ == "__main__":

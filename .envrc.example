@@ -10,6 +10,7 @@
 # export FORGEJO_TOKEN="..."
 
 # --- Configuration & paths ---
+# Note: 'gitfleet init' ignores GITFLEET_* variables (except GITFLEET_DEBUG).
 # export GITFLEET_CONFIG=".local/gitfleet.toml"
 # export GITFLEET_TARGET_ROOT="/path/to/repos"
 # export GITFLEET_REGISTRY_DIR="/path/to/repos/_meta/registry"
