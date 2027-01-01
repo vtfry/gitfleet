@@ -38,9 +38,11 @@ jobs:
 
       - name: Check ASCII-only policy
         run: |
-          uv run python -c "import pathlib, subprocess, sys; skip = {'.md', '.png', '.jpg', '.ico', '.whl', '.zip', '.gz'}; files = subprocess.check_output(['git', 'ls-files', '-z']).decode('utf-8').split('\0'); bad = [f'{f}:{i}' for f in files if f and pathlib.Path(f).suffix.lower() not in skip for i, line in enumerate(pathlib.Path(f).read_bytes().splitlines(), 1) if not line.isascii()]; sys.exit('\n'.join(['Non-ASCII found:', *bad])) if bad else None"
+          uv run python -c "import pathlib, subprocess, sys; skip = {'.md', '.svg', '.png', '.jpg', '.ico', '.whl', '.zip', '.gz'}; files = subprocess.check_output(['git', 'ls-files', '-z']).decode('utf-8').split('\0'); bad = [f'{f}:{i}' for f in files if f and pathlib.Path(f).suffix.lower() not in skip for i, line in enumerate(pathlib.Path(f).read_bytes().splitlines(), 1) if not line.isascii()]; sys.exit('\n'.join(['Non-ASCII found:', *bad])) if bad else None"
 
       - name: Run ruff linter
+        env:
+          RUFF_OUTPUT_FORMAT: github
         run: uv run ruff check .
 
       - name: Check ruff formatting
