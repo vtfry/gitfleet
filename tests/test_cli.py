@@ -720,6 +720,85 @@ class CliParserTests(unittest.TestCase):
             self.assertEqual(code, ExitCode.USAGE_OR_CONFIG_ERROR)
             self.assertIn("gitfleet init", err.getvalue())
 
+    def test_doctor_subcommand_json_strict_and_unknown_host(self) -> None:
+        import os
+        import subprocess
+        import tempfile
+
+        from gitfleet.cli import ExitCode, main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work_dir = Path(tmp)
+            cfg_path = work_dir / "gitfleet.toml"
+            cfg_path.write_text(
+                f"""
+                target_root = "{(work_dir / "repos").as_posix()}"
+                registry_dir = "{(work_dir / "state").as_posix()}"
+
+                [[hosts]]
+                host = "github.com"
+                owner = "octocat"
+                """,
+                encoding="utf-8",
+                newline="\n",
+            )
+
+            clean_env = {
+                k: v
+                for k, v in os.environ.items()
+                if k not in {"GITHUB_TOKEN", "SSL_CERT_FILE", "SSL_CERT_DIR", "HTTPS_PROXY"}
+                and not k.startswith("GITFLEET_")
+            }
+
+            out_ok = io.StringIO()
+            with (
+                patch.dict(os.environ, clean_env, clear=True),
+                patch("gitfleet.doctor.resolve_git_binary", return_value="/usr/bin/git"),
+                patch(
+                    "gitfleet.doctor.subprocess.run",
+                    return_value=subprocess.CompletedProcess(
+                        ["git", "--version"], 0, "git version 2.47.1\n", ""
+                    ),
+                ),
+                patch("sys.stdout", out_ok),
+                patch("sys.stderr", io.StringIO()),
+            ):
+                code_ok = main(["doctor", "-c", str(cfg_path), "--offline", "--json"])
+
+            self.assertEqual(code_ok, ExitCode.OK)
+            payload_ok = json.loads(out_ok.getvalue())
+            self.assertTrue(payload_ok["healthy"])
+            self.assertEqual(payload_ok["exit_code"], 0)
+            self.assertEqual(payload_ok["summary"]["warn"], 1)
+
+            out_strict = io.StringIO()
+            with (
+                patch.dict(os.environ, clean_env, clear=True),
+                patch("gitfleet.doctor.resolve_git_binary", return_value="/usr/bin/git"),
+                patch(
+                    "gitfleet.doctor.subprocess.run",
+                    return_value=subprocess.CompletedProcess(
+                        ["git", "--version"], 0, "git version 2.47.1\n", ""
+                    ),
+                ),
+                patch("sys.stdout", out_strict),
+                patch("sys.stderr", io.StringIO()),
+            ):
+                code_strict = main(
+                    ["doctor", "-c", str(cfg_path), "--offline", "--strict", "--json"]
+                )
+
+            self.assertEqual(code_strict, ExitCode.SYNC_ERROR)
+            payload_strict = json.loads(out_strict.getvalue())
+            self.assertFalse(payload_strict["healthy"])
+            self.assertEqual(payload_strict["exit_code"], 1)
+
+            err_unknown = io.StringIO()
+            with patch("sys.stderr", err_unknown):
+                code_unknown = main(["doctor", "-c", str(cfg_path), "--host", "missing.local"])
+            self.assertEqual(code_unknown, ExitCode.USAGE_OR_CONFIG_ERROR)
+            self.assertIn("missing.local", err_unknown.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

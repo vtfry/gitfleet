@@ -27,6 +27,7 @@ from gitfleet.registry import HostRegistry
 __all__ = (
     "HostSyncStats",
     "format_repo_progress",
+    "resolve_git_binary",
     "sync_host_repos",
 )
 
@@ -93,6 +94,11 @@ def _select_clone_url(rec: RepoRecord, host_cfg: HostConfig) -> str:
     if host_cfg.transport == TransportType.HTTPS:
         return rec.clone_url_https
     return rec.clone_url_ssh
+
+
+def resolve_git_binary() -> str | None:
+    """Return resolved path to the 'git' executable in PATH, or None if missing."""
+    return shutil.which("git")
 
 
 def _normalize_timeout(git_timeout: float) -> float | None:
@@ -342,7 +348,7 @@ def sync_host_repos(
                 print(f"  {badge} {host_cfg.host}/{rec.full_name} <- {url}")
         return stats
 
-    if shutil.which("git") is None:
+    if resolve_git_binary() is None:
         detail = "git executable not found in PATH"
         for rec in candidates:
             rec.last_sync_status = SyncStatus.ERROR

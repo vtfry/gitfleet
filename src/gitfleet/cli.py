@@ -112,6 +112,7 @@ def build_parser() -> argparse.ArgumentParser:
     examples = (
         "examples:\n"
         "  gitfleet init --provider github --owner octocat\n"
+        "  gitfleet doctor --offline\n"
         "  gitfleet sync -c config.toml --host github.com -v\n"
         "  gitfleet sync --repo owner/repo --timeout 1800 -v\n"
         "  gitfleet list --visibility private --policy sync\n"
@@ -241,6 +242,27 @@ def build_parser() -> argparse.ArgumentParser:
         "--json",
         action="store_true",
         help="Emit machine-readable JSON result to stdout",
+    )
+
+    doctor_p = subparsers.add_parser(
+        "doctor",
+        parents=[common],
+        help="Validate environment, configuration, TLS, and remote host connectivity",
+    )
+    doctor_p.add_argument(
+        "--offline",
+        action="store_true",
+        help="Skip remote API and SSH network probes; check local environment only",
+    )
+    doctor_p.add_argument(
+        "--strict",
+        action="store_true",
+        help="Treat warnings as failures (exit code 1)",
+    )
+    doctor_p.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit machine-readable JSON diagnostic report to stdout",
     )
 
     sync_p = subparsers.add_parser(
@@ -934,6 +956,25 @@ def cmd_init(args: argparse.Namespace) -> int:
     return ExitCode.OK
 
 
+def cmd_doctor(args: argparse.Namespace) -> int:
+    """Handle 'gitfleet doctor' subcommand."""
+    from gitfleet.doctor import render_doctor_report, run_doctor
+
+    cfg = _resolve_cli_config(args)
+    report = run_doctor(
+        cfg,
+        offline=bool(getattr(args, "offline", False)),
+        strict=bool(getattr(args, "strict", False)),
+    )
+    exit_code = ExitCode.OK if report.healthy else ExitCode.SYNC_ERROR
+    render_doctor_report(
+        report,
+        output_format="json" if getattr(args, "json", False) else "table",
+        exit_code=int(exit_code),
+    )
+    return exit_code
+
+
 def cmd_status(args: argparse.Namespace) -> int:
     """Handle 'gitfleet status' subcommand."""
     from gitfleet.registry import load_all_registries, render_status_summary
@@ -1005,6 +1046,7 @@ def main(argv: list[str] | None = None) -> int:
 
     handlers = {
         "init": cmd_init,
+        "doctor": cmd_doctor,
         "sync": cmd_sync,
         "list": cmd_list,
         "policy": cmd_policy,

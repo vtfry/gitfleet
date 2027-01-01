@@ -109,7 +109,7 @@ If `owner` is set on a host entry, public repositories for that user, organizati
 
 ## CLI Usage
 
-Both `gitfleet` and the short `gf` alias are installed as entrypoints. Shared options `-c`/`--config <path>`, `-v`/`--verbose`, `--debug`, `--host <host>`, and `--log-file <path>` can be placed either before or after any subcommand (`init`, `sync`, `list`, `policy`, `status`). Passing `--debug` (or setting `GITFLEET_DEBUG=1`) prints full Python tracebacks to `stderr` and writes debug diagnostics to the log file; when `--log-file` or `GITFLEET_LOG_FILE` is set, early configuration and lock errors are also recorded in that log file.
+Both `gitfleet` and the short `gf` alias are installed as entrypoints. Shared options `-c`/`--config <path>`, `-v`/`--verbose`, `--debug`, `--host <host>`, and `--log-file <path>` can be placed either before or after any subcommand (`init`, `doctor`, `sync`, `list`, `policy`, `status`). Passing `--debug` (or setting `GITFLEET_DEBUG=1`) prints full Python tracebacks to `stderr` and writes debug diagnostics to the log file; when `--log-file` or `GITFLEET_LOG_FILE` is set, early configuration and lock errors are also recorded in that log file.
 
 ### Initialize configuration
 
@@ -134,6 +134,23 @@ Key options for `init`:
 - `--target-root <dir>` / `--registry-dir <dir>`: set repository clone root and JSON registry directory
 - `--include-archived` / `--include-forks`: include archived or forked repositories
 - `--json`: emit a machine-readable JSON summary to `stdout`
+
+### Diagnose environment and hosts
+
+Validate Python/Git versions, configuration, directory write permissions, lockfile status, TLS trust store (`SSL_CERT_FILE` / `SSL_CERT_DIR`), proxy environment variables, API token authentication, and SSH access:
+
+```bash
+uv run gitfleet doctor
+uv run gitfleet doctor --offline
+uv run gitfleet doctor --host github.com --strict --json
+```
+
+Useful flags for `doctor`:
+
+- `--host <host>`: limit host diagnostics to a single configured host
+- `--offline`: skip remote API and SSH network probes; check local environment only
+- `--strict`: treat warnings (`[WARN]`) as failures (returns exit code `1`)
+- `--json`: emit a machine-readable JSON diagnostic report to `stdout`
 
 ### Synchronize repositories
 
@@ -300,6 +317,7 @@ gitfleet/
 |       |-- _ansi.py
 |       |-- cli.py
 |       |-- config.py
+|       |-- doctor.py
 |       |-- hooks.py
 |       |-- lock.py
 |       |-- log.py
@@ -316,6 +334,7 @@ gitfleet/
 `-- tests/
     |-- test_cli.py
     |-- test_config.py
+    |-- test_doctor.py
     |-- test_gitea.py
     |-- test_github.py
     |-- test_gitlab.py
