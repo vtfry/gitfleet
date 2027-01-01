@@ -19,6 +19,7 @@ Makefile text eol=lf
 
 # Docs & dotfiles
 *.md text eol=lf diff=markdown
+*.svg text eol=lf
 .gitignore text eol=lf
 .gitattributes text eol=lf
 .editorconfig text eol=lf

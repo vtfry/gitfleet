@@ -193,7 +193,7 @@ Inspect repositories stored in the local registry (`--format` supports `table`, 
 ```bash
 uv run gitfleet list
 uv run gitfleet list --visibility private --policy sync
-uv run gitfleet list --status error --json
+uv run gitfleet list --status error --archived --json
 uv run gitfleet list --format names
 uv run gitfleet list --policy sync --format paths | fzf
 ```
@@ -306,10 +306,11 @@ Contract guarantees for external consumers (backup scripts, indexers, dashboards
 Common tasks are wrapped in the `Makefile`:
 
 ```bash
-make check       # Run ruff linter, formatter check, and ASCII check
+make ok          # Run full quality gate (lint, format check, and unit tests)
+make check       # Run ruff linter and formatter check
 make test        # Run unit test suite
-make fmt         # Format code with ruff
-make status      # Show local registry summary
+make doctor      # Run offline environment and configuration diagnostics
+make build       # Build sdist and wheel packages into dist/
 ```
 
 ## Project Layout

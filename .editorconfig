@@ -12,7 +12,7 @@ indent_size = 4
 [*.{py,pyi}]
 indent_style = space
 indent_size = 4
-max_line_length = 88
+max_line_length = 100
 
 [*.{sh,bash}]
 indent_style = space
@@ -23,7 +23,10 @@ end_of_line = lf
 indent_style = space
 indent_size = 2
 
-[*.{json,jsonc,code-workspace,toml,ini,cfg}]
+[*.{json,jsonc,code-workspace}]
+indent_size = 2
+
+[*.{toml,ini,cfg}]
 indent_size = 4
 
 [*.md]

@@ -1,4 +1,4 @@
-# Environment template for gitfleet.
+# Environment template for gitfleet (see config.example.toml and README.md for full settings).
 # Linux/macOS (direnv): cp .envrc.example .envrc && direnv allow
 # Windows (PowerShell): export variables via $env:VAR = "value" in your profile or task wrapper
 # Keep real tokens out of version control (.envrc is gitignored).

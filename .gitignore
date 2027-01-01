@@ -49,6 +49,8 @@ ENV/
 env/
 .direnv/
 .envrc
+.envrc.*
+!.envrc.example
 .env
 .env.*
 !.env.example
@@ -62,13 +64,24 @@ env/
 Thumbs.db
 desktop.ini
 
-# Runtime logs & process locks (keep uv.lock tracked)
+# Runtime logs, default workspace dirs & process locks (keep uv.lock tracked)
 *.log
 *.lock
 *.lock.owner.json
 !uv.lock
+/logs/
+/registry/
+/repos/
 
-# Local machine-specific overrides, configs, and scratch buffers
+# Private keys & local machine-specific overrides
+id_rsa
+id_ed25519
+id_ecdsa
+id_dsa
+*.pem
+*.key
+*.p12
+*.pfx
 .local/
 local.mk
 config.local.toml

@@ -14,6 +14,7 @@
   "editor.insertSpaces": true,
   "editor.detectIndentation": false,
   "editor.renderWhitespace": "boundary",
+  "workbench.editor.highlightModifiedTabs": true,
   "editor.renderControlCharacters": true,
   "editor.unicodeHighlight.nonBasicASCII": true,
   "editor.unicodeHighlight.invisibleCharacters": true,
@@ -50,7 +51,10 @@
     "editor.tabSize": 2
   },
   "[toml]": {
-    "editor.tabSize": 2
+    "editor.tabSize": 4
+  },
+  "[powershell]": {
+    "files.eol": "\r\n"
   },
   "files.exclude": {
     "**/__pycache__": true,

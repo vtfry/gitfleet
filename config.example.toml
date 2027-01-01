@@ -15,6 +15,7 @@
 #   GITFLEET_GIT_TIMEOUT, GITFLEET_WORKERS, GITFLEET_MAX_RETRIES,
 #   GITFLEET_RETRY_BACKOFF, GITFLEET_HOST, GITFLEET_VERBOSE, GITFLEET_DEBUG,
 #   GITFLEET_INCLUDE_ARCHIVED, GITFLEET_INCLUDE_FORKS, GITFLEET_LOG_FILE
+# See .envrc.example for a ready-to-copy shell environment template.
 
 # Root directory where repositories will be cloned under:
 # <target_root>/<host>/<owner>/<repo>
@@ -83,7 +84,7 @@ include_forks = false
 # Optional: user, group, or nested subgroup path (includes subgroups)
 #owner = "group/subgroup"
 
-# Example: Codeberg or self-hosted Forgejo instance
+# Example: Codeberg or self-hosted Forgejo/Gitea instance (token_env: FORGEJO_TOKEN or GITEA_TOKEN)
 #[[hosts]]
 #host = "codeberg.org"
 #provider = "forgejo"

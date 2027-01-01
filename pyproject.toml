@@ -10,6 +10,23 @@ authors = [
 ]
 requires-python = ">=3.13"
 dependencies = []
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Version Control :: Git",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Homepage = "https://github.com/vtfry/gitfleet"
+Repository = "https://github.com/vtfry/gitfleet.git"
+Issues = "https://github.com/vtfry/gitfleet/issues"
+Changelog = "https://github.com/vtfry/gitfleet/releases"
+
 
 [project.scripts]
 gitfleet = "gitfleet.cli:main"
@@ -28,6 +45,7 @@ dev = [
 target-version = "py313"
 line-length = 100
 src = ["src", "tests"]
+extend-exclude = [".local", ".private"]
 
 [tool.ruff.lint]
 select = [
@@ -36,11 +54,23 @@ select = [
     "F",      # pyflakes
     "I",      # isort
     "B",      # flake8-bugbear
+    "C4",     # flake8-comprehensions
     "UP",     # pyupgrade
     "SIM",    # flake8-simplify
+    "PERF",   # perflint
+    "S",      # flake8-bandit security checks
     "RUF",    # ruff-specific rules
 ]
-ignore = []
+ignore = [
+    "S105",   # false positives on token_env variable names like "GITHUB_TOKEN"
+    "S106",   # false positives on token_env keyword arguments
+    "S310",   # URL origin and http/https scheme are enforced in validate_page_url()
+    "S311",   # non-cryptographic random jitter for HTTP retry backoff
+    "S603",   # subprocess.run with argument lists is expected in a git CLI wrapper
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["gitfleet"]
