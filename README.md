@@ -107,6 +107,15 @@ $env:GITLAB_TOKEN = "glpat-your_token_here"
 
 If `owner` is set on a host entry, public repositories for that user, organization, or GitLab group/subgroup (`group/subgroup`) can also be harvested without a token.
 
+Standard network, TLS, SSH, and terminal environment variables are also honored:
+
+- **TLS trust store**: `SSL_CERT_FILE` and `SSL_CERT_DIR` (validated by `gitfleet doctor` and used by Python's `ssl` / `urllib` client).
+- **HTTP/HTTPS proxies**: `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, and `NO_PROXY` (used by provider API requests and inherited by `git`).
+- **SSH & non-interactive Git**: `GIT_SSH_COMMAND` is honored by both `gitfleet doctor` and `gitfleet sync`. When unset, `gitfleet sync` defaults to `GIT_SSH_COMMAND="ssh -o BatchMode=yes"`, `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`, `GIT_HTTP_LOW_SPEED_LIMIT=1000`, and `GIT_HTTP_LOW_SPEED_TIME=60` so unattended runs never hang on prompts or stalled transfers.
+- **Terminal colors**: `NO_COLOR=1` or `TERM=dumb` disables ANSI escape sequences.
+
+See `.envrc.example` for a ready-to-copy shell environment template.
+
 ## CLI Usage
 
 Both `gitfleet` and the short `gf` alias are installed as entrypoints. Shared options `-c`/`--config <path>`, `-v`/`--verbose`, `--debug`, `--host <host>`, and `--log-file <path>` can be placed either before or after any subcommand (`init`, `doctor`, `sync`, `list`, `policy`, `status`). Passing `--debug` (or setting `GITFLEET_DEBUG=1`) prints full Python tracebacks to `stderr` and writes debug diagnostics to the log file; when `--log-file` or `GITFLEET_LOG_FILE` is set, early configuration and lock errors are also recorded in that log file.
