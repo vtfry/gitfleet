@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,15 +10,18 @@ from unittest.mock import patch
 
 from gitfleet.config import (
     DEFAULT_CONFIG_CANDIDATES,
+    ENV_VAR_SPECS,
     PROVIDER_DEFAULTS,
     CliOverrides,
     ConfigError,
+    EnvVar,
     discover_config_path,
     load_config,
     render_initial_config,
     resolve_runtime_config,
     write_initial_config,
 )
+from gitfleet.models import AppConfig
 
 
 class ConfigLoaderTests(unittest.TestCase):
@@ -561,6 +565,31 @@ class InitConfigTests(unittest.TestCase):
         with self.assertRaises(ConfigError) as dir_ctx:
             write_initial_config(dir_target, cwd=self.tmp_dir, force=True)
         self.assertIn("directory", str(dir_ctx.exception))
+
+    def test_env_var_registry_matches_app_config_and_docs(self) -> None:
+        repo_root = Path(__file__).resolve().parent.parent
+        app_fields = {f.name for f in dataclasses.fields(AppConfig)}
+
+        self.assertNotIn(EnvVar.TIMEOUT_LEGACY, ENV_VAR_SPECS)
+        self.assertEqual(set(ENV_VAR_SPECS), set(EnvVar) - {EnvVar.TIMEOUT_LEGACY})
+
+        for env_var, spec in ENV_VAR_SPECS.items():
+            if env_var != EnvVar.CONFIG:
+                self.assertIn(spec.field, app_fields)
+            self.assertTrue(spec.description.strip())
+
+        readme_text = (repo_root / "README.md").read_text(encoding="utf-8")
+        example_toml = (repo_root / "config.example.toml").read_text(encoding="utf-8")
+        envrc_example = (repo_root / ".envrc.example").read_text(encoding="utf-8")
+
+        for env_var in ENV_VAR_SPECS:
+            self.assertIn(str(env_var), readme_text)
+            self.assertIn(str(env_var), example_toml)
+            self.assertIn(str(env_var), envrc_example)
+
+        for defaults in PROVIDER_DEFAULTS.values():
+            self.assertIn(defaults.token_env, readme_text)
+            self.assertIn(defaults.token_env, envrc_example)
 
 
 if __name__ == "__main__":

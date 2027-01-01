@@ -1006,7 +1006,9 @@ def _apply_shared_defaults(args: argparse.Namespace) -> argparse.Namespace:
 def _is_debug_enabled(args: argparse.Namespace) -> bool:
     if args.debug is not None:
         return bool(args.debug)
-    raw_env = os.environ.get("GITFLEET_DEBUG", "").strip().lower()
+    from gitfleet.config import EnvVar
+
+    raw_env = os.environ.get(EnvVar.DEBUG, "").strip().lower()
     return raw_env in {"1", "true", "yes", "on"}
 
 

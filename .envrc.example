@@ -27,3 +27,9 @@
 # export GITFLEET_INCLUDE_ARCHIVED="0"
 # export GITFLEET_INCLUDE_FORKS="0"
 # export NO_COLOR="1"
+
+# --- Optional network, TLS & SSH overrides ---
+# export HTTPS_PROXY="http://127.0.0.1:8080"
+# export NO_PROXY="localhost,127.0.0.1"
+# export SSL_CERT_FILE="/path/to/ca-bundle.crt"
+# export GIT_SSH_COMMAND="ssh -i ~/.ssh/id_ed25519 -o BatchMode=yes"

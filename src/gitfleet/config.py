@@ -8,6 +8,7 @@ import sys
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final, Literal
@@ -34,10 +35,13 @@ __all__ = (
     "DEFAULT_HOSTS",
     "DEFAULT_INIT_CONFIG_PATH",
     "DEFAULT_TOKEN_ENVS",
+    "ENV_VAR_SPECS",
     "PROVIDER_DEFAULTS",
     "SUPPORTED_PROVIDERS",
     "CliOverrides",
     "ConfigError",
+    "EnvVar",
+    "EnvVarSpec",
     "ProviderDefaults",
     "ProviderName",
     "discover_config_path",
@@ -114,6 +118,59 @@ DEFAULT_TOKEN_ENVS: Final[MappingProxyType[ProviderName, str]] = MappingProxyTyp
     {name: cfg.token_env for name, cfg in PROVIDER_DEFAULTS.items()}
 )
 
+
+class EnvVar(StrEnum):
+    """Supported gitfleet-specific environment variables."""
+
+    CONFIG = "GITFLEET_CONFIG"
+    TARGET_ROOT = "GITFLEET_TARGET_ROOT"
+    REGISTRY_DIR = "GITFLEET_REGISTRY_DIR"
+    GIT_TIMEOUT = "GITFLEET_GIT_TIMEOUT"
+    # Legacy fallback alias honored when GITFLEET_GIT_TIMEOUT is unset
+    TIMEOUT_LEGACY = "GITFLEET_TIMEOUT"
+    WORKERS = "GITFLEET_WORKERS"
+    MAX_RETRIES = "GITFLEET_MAX_RETRIES"
+    RETRY_BACKOFF = "GITFLEET_RETRY_BACKOFF"
+    HOST = "GITFLEET_HOST"
+    VERBOSE = "GITFLEET_VERBOSE"
+    DEBUG = "GITFLEET_DEBUG"
+    INCLUDE_ARCHIVED = "GITFLEET_INCLUDE_ARCHIVED"
+    INCLUDE_FORKS = "GITFLEET_INCLUDE_FORKS"
+    LOG_FILE = "GITFLEET_LOG_FILE"
+
+
+@dataclass(frozen=True, slots=True)
+class EnvVarSpec:
+    """Metadata describing a gitfleet-specific configuration environment variable."""
+
+    field: str
+    description: str
+    init_honored: bool = False
+
+
+# Canonical registry of active GITFLEET_* variables (excluding legacy aliases).
+ENV_VAR_SPECS: Final[MappingProxyType[EnvVar, EnvVarSpec]] = MappingProxyType(
+    {
+        EnvVar.CONFIG: EnvVarSpec("config", "Explicit path to TOML configuration file"),
+        EnvVar.TARGET_ROOT: EnvVarSpec("target_root", "Root directory for cloned repositories"),
+        EnvVar.REGISTRY_DIR: EnvVarSpec("registry_dir", "Directory for per-host JSON registries"),
+        EnvVar.GIT_TIMEOUT: EnvVarSpec("git_timeout", "Per-command git timeout in seconds"),
+        EnvVar.WORKERS: EnvVarSpec("workers", "Concurrent git worker threads"),
+        EnvVar.MAX_RETRIES: EnvVarSpec("max_retries", "Maximum HTTP retry attempts"),
+        EnvVar.RETRY_BACKOFF: EnvVarSpec("retry_backoff", "Base HTTP retry backoff in seconds"),
+        EnvVar.HOST: EnvVarSpec("host_filter", "Restrict operation to a single host"),
+        EnvVar.VERBOSE: EnvVarSpec("verbose", "Enable verbose diagnostic output"),
+        EnvVar.DEBUG: EnvVarSpec(
+            "debug",
+            "Enable debug diagnostics and Python tracebacks",
+            init_honored=True,
+        ),
+        EnvVar.INCLUDE_ARCHIVED: EnvVarSpec("include_archived", "Include archived repositories"),
+        EnvVar.INCLUDE_FORKS: EnvVarSpec("include_forks", "Include forked repositories"),
+        EnvVar.LOG_FILE: EnvVarSpec("log_file", "Path to rotating UTC log file (or 'none'/'off')"),
+    }
+)
+
 _TRUTHY_ENV: Final[frozenset[str]] = frozenset({"1", "true", "yes", "on"})
 _FALSY_ENV: Final[frozenset[str]] = frozenset({"0", "false", "no", "off"})
 
@@ -162,7 +219,7 @@ def resolve_fallback_log_file(
 
     if cli_log_file is not None:
         return _resolve_path(str(cli_log_file), work_dir)
-    if raw_env := env_map.get("GITFLEET_LOG_FILE", "").strip():
+    if raw_env := env_map.get(EnvVar.LOG_FILE, "").strip():
         if raw_env.lower() in {"none", "off"}:
             return None
         return _resolve_path(raw_env, work_dir)
@@ -284,7 +341,7 @@ def discover_config_path(
         if explicit_path is not None:
             return _resolve_path(str(explicit_path), work_dir)
 
-        raw_env_cfg = env_map.get("GITFLEET_CONFIG", "").strip()
+        raw_env_cfg = env_map.get(EnvVar.CONFIG, "").strip()
         if raw_env_cfg:
             return _resolve_path(raw_env_cfg, work_dir)
 
@@ -302,7 +359,7 @@ def discover_config_path(
         f"No configuration file found in {work_dir}\n"
         f"Searched: {searched_list}\n\n"
         f"Run 'gitfleet init' to create '{DEFAULT_INIT_CONFIG_PATH}', "
-        "or pass '-c <path>' / set GITFLEET_CONFIG."
+        f"or pass '-c <path>' / set {EnvVar.CONFIG}."
     )
 
 
@@ -616,43 +673,43 @@ def resolve_runtime_config(
     log_file = base_cfg.log_file
 
     # Layer 2: Environment variables (GITFLEET_*)
-    if raw_env := env_map.get("GITFLEET_TARGET_ROOT", "").strip():
+    if raw_env := env_map.get(EnvVar.TARGET_ROOT, "").strip():
         target_root = _resolve_path(raw_env, work_dir)
 
-    if raw_env := env_map.get("GITFLEET_REGISTRY_DIR", "").strip():
+    if raw_env := env_map.get(EnvVar.REGISTRY_DIR, "").strip():
         registry_dir = _resolve_path(raw_env, work_dir)
 
-    raw_timeout = env_map.get("GITFLEET_GIT_TIMEOUT", "").strip()
+    raw_timeout = env_map.get(EnvVar.GIT_TIMEOUT, "").strip()
     if not raw_timeout:
-        raw_timeout = env_map.get("GITFLEET_TIMEOUT", "").strip()
+        raw_timeout = env_map.get(EnvVar.TIMEOUT_LEGACY, "").strip()
     if raw_timeout:
-        git_timeout = _parse_env_float(raw_timeout, "GITFLEET_GIT_TIMEOUT")
+        git_timeout = _parse_env_float(raw_timeout, EnvVar.GIT_TIMEOUT)
 
-    if raw_env := env_map.get("GITFLEET_WORKERS", "").strip():
-        workers = _parse_env_int(raw_env, "GITFLEET_WORKERS")
+    if raw_env := env_map.get(EnvVar.WORKERS, "").strip():
+        workers = _parse_env_int(raw_env, EnvVar.WORKERS)
 
-    if raw_env := env_map.get("GITFLEET_MAX_RETRIES", "").strip():
-        max_retries = _parse_env_non_negative_int(raw_env, "GITFLEET_MAX_RETRIES")
+    if raw_env := env_map.get(EnvVar.MAX_RETRIES, "").strip():
+        max_retries = _parse_env_non_negative_int(raw_env, EnvVar.MAX_RETRIES)
 
-    if raw_env := env_map.get("GITFLEET_RETRY_BACKOFF", "").strip():
-        retry_backoff = _parse_env_float(raw_env, "GITFLEET_RETRY_BACKOFF")
+    if raw_env := env_map.get(EnvVar.RETRY_BACKOFF, "").strip():
+        retry_backoff = _parse_env_float(raw_env, EnvVar.RETRY_BACKOFF)
 
-    if raw_env := env_map.get("GITFLEET_HOST", "").strip():
+    if raw_env := env_map.get(EnvVar.HOST, "").strip():
         host_filter = raw_env
 
-    if raw_env := env_map.get("GITFLEET_VERBOSE", "").strip():
-        verbose = _parse_env_bool(raw_env, "GITFLEET_VERBOSE")
+    if raw_env := env_map.get(EnvVar.VERBOSE, "").strip():
+        verbose = _parse_env_bool(raw_env, EnvVar.VERBOSE)
 
-    if raw_env := env_map.get("GITFLEET_DEBUG", "").strip():
-        debug = _parse_env_bool(raw_env, "GITFLEET_DEBUG")
+    if raw_env := env_map.get(EnvVar.DEBUG, "").strip():
+        debug = _parse_env_bool(raw_env, EnvVar.DEBUG)
 
-    if raw_env := env_map.get("GITFLEET_INCLUDE_ARCHIVED", "").strip():
-        include_archived = _parse_env_bool(raw_env, "GITFLEET_INCLUDE_ARCHIVED")
+    if raw_env := env_map.get(EnvVar.INCLUDE_ARCHIVED, "").strip():
+        include_archived = _parse_env_bool(raw_env, EnvVar.INCLUDE_ARCHIVED)
 
-    if raw_env := env_map.get("GITFLEET_INCLUDE_FORKS", "").strip():
-        include_forks = _parse_env_bool(raw_env, "GITFLEET_INCLUDE_FORKS")
+    if raw_env := env_map.get(EnvVar.INCLUDE_FORKS, "").strip():
+        include_forks = _parse_env_bool(raw_env, EnvVar.INCLUDE_FORKS)
 
-    if raw_env := env_map.get("GITFLEET_LOG_FILE", "").strip():
+    if raw_env := env_map.get(EnvVar.LOG_FILE, "").strip():
         log_file = None if raw_env.lower() in {"none", "off"} else _resolve_path(raw_env, work_dir)
 
     # Layer 3: Explicit CLI flags
