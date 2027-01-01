@@ -299,15 +299,17 @@ def render_repo_list(
     """Filter and print repository records across registries in the requested format."""
     matched: list[tuple[str, RepoRecord]] = []
     for reg in registries:
-        for rec in reg.records.values():
+        matched.extend(
+            (reg.host, rec)
+            for rec in reg.records.values()
             if _matches_filters(
                 rec,
                 visibility=visibility,
                 archived=archived,
                 policy=policy,
                 status=status,
-            ):
-                matched.append((reg.host, rec))
+            )
+        )
 
     matched.sort(key=lambda item: (item[0].lower(), item[1].full_name.lower()))
 
@@ -381,9 +383,11 @@ def set_repo_policy(
 
         matches: list[tuple[HostRegistry, RepoRecord]] = []
         for reg in registries:
-            for rec in reg.records.values():
-                if target in {rec.remote_id, rec.full_name, rec.local_path}:
-                    matches.append((reg, rec))
+            matches.extend(
+                (reg, rec)
+                for rec in reg.records.values()
+                if target in {rec.remote_id, rec.full_name, rec.local_path}
+            )
 
         if not matches:
             return False

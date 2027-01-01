@@ -55,9 +55,9 @@ def extract_next_url(link_header: str | None) -> str | None:
 
 
 def validate_page_url(url: str, expected_origin: tuple[str, str], host: str) -> None:
-    """Ensure a pagination URL matches the expected (scheme, netloc) origin."""
+    """Ensure a pagination URL uses http(s) and matches the expected (scheme, netloc) origin."""
     parsed = urlparse(url)
-    if (parsed.scheme, parsed.netloc) != expected_origin:
+    if parsed.scheme not in {"http", "https"} or (parsed.scheme, parsed.netloc) != expected_origin:
         raise ProviderError(f"Pagination URL origin mismatch for {host}: {url}")
 
 

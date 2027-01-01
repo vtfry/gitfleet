@@ -275,6 +275,16 @@ class LocalHttpRetryTests(unittest.TestCase):
         self.assertEqual(len(self.state.requests), 4)
         self.assertEqual(sleep_mock.call_count, 2)
 
+    def test_rejects_non_http_url_schemes(self) -> None:
+        from gitfleet.providers._http import validate_page_url
+
+        with self.assertRaises(ProviderError):
+            validate_page_url(
+                "file:///etc/passwd",
+                expected_origin=("file", ""),
+                host="127.0.0.1",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

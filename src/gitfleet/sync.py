@@ -119,7 +119,7 @@ def _run_git(
     env.setdefault("GIT_HTTP_LOW_SPEED_LIMIT", "1000")
     env.setdefault("GIT_HTTP_LOW_SPEED_TIME", "60")
     return subprocess.run(
-        ["git", *args],
+        ["git", *args],  # noqa: S607
         cwd=cwd,
         env=env,
         capture_output=True,
